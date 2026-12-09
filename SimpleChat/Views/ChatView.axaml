@@ -34,6 +34,7 @@
           <TextBlock Classes="caption" Text="{Binding ConnectionStatus}" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
         <Button Grid.Column="1" Content="Clear history" Command="{Binding ClearHistoryCommand}"
+                ToolTip.Tip="Clear this chat on this device only."
                 IsEnabled="{Binding !!Messages.Count}" VerticalAlignment="Center" />
       </Grid>
     </Border>
@@ -64,15 +65,19 @@
                             IsVisible="{Binding IsLongText}" HorizontalAlignment="Left" />
                   </StackPanel>
 
-                  <Image Grid.Row="1" IsVisible="{Binding IsImage}"
-                         Source="{Binding Image}" AutomationProperties.Name="Shared image"
-                         MaxWidth="420"
-                         MaxHeight="320"
-                         Stretch="Uniform" />
-
-                  <StackPanel Grid.Row="1" IsVisible="{Binding IsFile}" Spacing="3">
-                    <TextBlock Text="{Binding FileName, StringFormat=File: {0}}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Classes="caption" Text="{Binding FilePath}" TextWrapping="Wrap" />
+                  <StackPanel Grid.Row="1" IsVisible="{Binding IsAttachment}" Spacing="4">
+                    <StackPanel IsVisible="{Binding IsImage}">
+                      <Button IsVisible="{Binding HasImagePreview}" Click="OnOpenImage" Cursor="Hand"
+                              AutomationProperties.Name="Open shared image" ToolTip.Tip="Open image in a separate window"
+                              HorizontalAlignment="Left" MinWidth="44" MinHeight="44" Padding="0"
+                              Background="Transparent" BorderThickness="0">
+                        <Image Source="{Binding Image}" MaxWidth="420" MaxHeight="320" Stretch="Uniform" />
+                      </Button>
+                      <TextBlock Classes="caption" IsVisible="{Binding !HasImagePreview}" Text="Image preview unavailable" />
+                    </StackPanel>
+                    <TextBlock IsVisible="{Binding IsFile}" Text="{Binding FileName, StringFormat=File: {0}}"
+                               FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <Button Content="Save as…" Click="OnSaveAttachment" HorizontalAlignment="Left" />
                   </StackPanel>
                 </Grid>
               </Border>

@@ -3,9 +3,11 @@ using SimpleChat.Models;
 
 namespace SimpleChat.Persistence;
 
-public sealed class MessageHistory
+public sealed partial class MessageHistory
 {
     private const string Columns = "id, peer_id, direction, type, body, file_path, file_name, created_utc, is_pending";
+    private const string HasSharedDeletion = "EXISTS (SELECT 1 FROM shared_deletions WHERE peer_id = $peer AND message_id = $id)";
+    private const string HasReceipt = "EXISTS (SELECT 1 FROM received_messages WHERE peer_id = $peer AND message_id = $id)";
     private readonly AppDatabase _db;
 
     public MessageHistory(AppDatabase db) => _db = db;
@@ -34,12 +36,12 @@ public sealed class MessageHistory
             $"""
             INSERT INTO messages ({Columns})
             SELECT $id, $peer, $dir, $type, $body, $path, $name, $created, $pending
+            WHERE NOT {HasSharedDeletion}
             """;
-        // The trigger records the receipt in the same statement as the payload.
-        // Only a receipt makes this a duplicate: a collision with a local
-        // outbound ID is a constraint error, not proof the sender can be ACKed.
+        // A shared deletion suppresses either direction. A private receipt
+        // suppresses inbound replays only; an unrelated ID collision still fails.
         if (deduplicate)
-            cmd.CommandText += "\nWHERE NOT EXISTS (SELECT 1 FROM received_messages WHERE peer_id = $peer AND message_id = $id)";
+            cmd.CommandText += $" AND NOT {HasReceipt}";
         cmd.Parameters.AddWithValue("$id", message.Id);
         cmd.Parameters.AddWithValue("$peer", message.PeerId);
         cmd.Parameters.AddWithValue("$dir", (int)message.Direction);
@@ -50,7 +52,11 @@ public sealed class MessageHistory
         cmd.Parameters.AddWithValue("$created", message.CreatedUtc.UtcDateTime.ToString("O"));
         cmd.Parameters.AddWithValue("$pending", pending);
         if (cmd.ExecuteNonQuery() == 0)
-            return false;
+        {
+            if (deduplicate)
+                return false;
+            throw new InvalidOperationException("Cannot restore a message deleted for everyone.");
+        }
         message.IsPending = pending;
         return true;
     });
@@ -58,7 +64,9 @@ public sealed class MessageHistory
     public IReadOnlyList<ChatMessage> GetForPeer(string peerId) => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = $"SELECT {Columns} FROM messages WHERE peer_id = $peer ORDER BY created_utc, sequence";
+        // A replay can arrive later than newer messages. Use a shared tie-breaker,
+        // not each database's local insertion sequence, for the visible timeline.
+        cmd.CommandText = $"SELECT {Columns} FROM messages WHERE peer_id = $peer ORDER BY created_utc, id";
         cmd.Parameters.AddWithValue("$peer", peerId);
         return ReadList(cmd);
     });
@@ -82,10 +90,11 @@ public sealed class MessageHistory
         return reader.Read() ? ReadMessage(reader) : null;
     });
 
-    public bool MarkSent(string messageId, string peerId) => _db.WithConnection(db =>
+    public bool MarkSent(string messageId, string peerId, bool canOffer = false) => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "UPDATE messages SET is_pending = 0 WHERE peer_id = $peer AND id = $id AND is_pending = 1";
+        cmd.CommandText = "UPDATE messages SET is_pending = 0, can_offer = MAX(can_offer, $offer) WHERE peer_id = $peer AND id = $id AND is_pending = 1";
+        cmd.Parameters.AddWithValue("$offer", canOffer);
         cmd.Parameters.AddWithValue("$id", messageId);
         cmd.Parameters.AddWithValue("$peer", peerId);
         return cmd.ExecuteNonQuery() != 0;
@@ -94,16 +103,20 @@ public sealed class MessageHistory
     public bool HasReceived(string messageId, string peerId) => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM received_messages WHERE peer_id = $peer AND message_id = $id)";
+        cmd.CommandText = $"SELECT {HasReceipt} OR {HasSharedDeletion}";
         cmd.Parameters.AddWithValue("$id", messageId);
         cmd.Parameters.AddWithValue("$peer", peerId);
         return (long)cmd.ExecuteScalar()! != 0;
     });
 
-    public IReadOnlyList<ChatMessage> GetPendingFiles(string? peerId = null) => _db.WithConnection(db =>
+    public IReadOnlyList<ChatMessage> GetPendingFiles(string? peerId = null) => GetFiles(peerId, pendingOnly: true);
+
+    public IReadOnlyList<ChatMessage> GetFiles(string? peerId = null, bool pendingOnly = false) => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = $"SELECT {Columns} FROM messages WHERE is_pending = 1 AND type = $file";
+        cmd.CommandText = $"SELECT {Columns} FROM messages WHERE type = $file";
+        if (pendingOnly)
+            cmd.CommandText += " AND is_pending = 1";
         cmd.Parameters.AddWithValue("$file", (int)ChatMessageType.File);
         if (peerId is not null)
         {
@@ -114,6 +127,74 @@ public sealed class MessageHistory
         return ReadList(cmd);
     });
 
+    public bool DeleteForEveryone(string messageId, string peerId) =>
+        DeleteShared(messageId, peerId, fromPeer: false);
+
+    public bool ApplyRemoteDeletion(string messageId, string peerId) =>
+        DeleteShared(messageId, peerId, fromPeer: true);
+
+    private bool DeleteShared(string messageId, string peerId, bool fromPeer) => _db.WithConnection(db =>
+    {
+        using var transaction = db.BeginTransaction();
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.Parameters.AddWithValue("$id", messageId);
+        cmd.Parameters.AddWithValue("$peer", peerId);
+        cmd.CommandText = "DELETE FROM messages WHERE peer_id = $peer AND id = $id";
+        bool removed = cmd.ExecuteNonQuery() != 0;
+        bool result = removed;
+        if (removed || fromPeer)
+        {
+            // A remote delete may precede the payload or cross our pending delete.
+            // Leave an existing marker (including its pending state and order) alone.
+            cmd.CommandText =
+                """
+                INSERT INTO shared_deletions (peer_id, message_id, is_pending) VALUES ($peer, $id, $pending)
+                ON CONFLICT(peer_id, message_id) DO NOTHING
+                """;
+            cmd.Parameters.AddWithValue("$pending", !fromPeer);
+            cmd.ExecuteNonQuery();
+        }
+        else
+        {
+            // A local retry succeeds for an existing marker, never for a private
+            // deletion or an arbitrary ID. It must not requeue an ACKed deletion.
+            cmd.CommandText = $"SELECT {HasSharedDeletion}";
+            result = (long)cmd.ExecuteScalar()! != 0;
+        }
+        transaction.Commit();
+        return result;
+    });
+
+    public string? GetNextPendingDeletion(string peerId) => GetNextPendingDeletion(peerId, afterId: null);
+
+    // For peers without delete receipts, a connection can walk the FIFO once
+    // without removing its pending entries. A new connection starts at the front.
+    internal string? GetNextPendingDeletion(string peerId, string? afterId) => _db.WithConnection(db =>
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT message_id FROM shared_deletions WHERE peer_id = $peer AND is_pending = 1";
+        cmd.Parameters.AddWithValue("$peer", peerId);
+        if (afterId is not null)
+        {
+            cmd.CommandText += " AND sequence > (SELECT sequence FROM shared_deletions WHERE peer_id = $peer AND message_id = $after)";
+            cmd.Parameters.AddWithValue("$after", afterId);
+        }
+        cmd.CommandText += " ORDER BY sequence LIMIT 1";
+        return (string?)cmd.ExecuteScalar();
+    });
+
+    public bool MarkDeletionSynced(string messageId, string peerId) => _db.WithConnection(db =>
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "UPDATE shared_deletions SET is_pending = 0 WHERE peer_id = $peer AND message_id = $id AND is_pending = 1";
+        cmd.Parameters.AddWithValue("$peer", peerId);
+        cmd.Parameters.AddWithValue("$id", messageId);
+        return cmd.ExecuteNonQuery() != 0;
+    });
+
+    // Local delete and clear touch visible history only. Receipts and shared
+    // deletion markers (even those still awaiting delivery) live independently.
     public bool DeleteMessage(string messageId, string peerId) => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();

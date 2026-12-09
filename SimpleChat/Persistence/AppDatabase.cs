@@ -110,6 +110,16 @@ public sealed class AppDatabase : IDisposable
                 PRIMARY KEY(peer_id, message_id)
             ) WITHOUT ROWID;
 
+            CREATE TABLE IF NOT EXISTS shared_deletions (
+                sequence INTEGER PRIMARY KEY,
+                peer_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                is_pending INTEGER NOT NULL CHECK(is_pending IN (0, 1)),
+                UNIQUE(peer_id, message_id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_shared_deletions_pending
+            ON shared_deletions(peer_id, sequence) WHERE is_pending = 1;
+
             CREATE TABLE IF NOT EXISTS local_identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 peer_id TEXT NOT NULL,
@@ -139,9 +149,19 @@ public sealed class AppDatabase : IDisposable
             cmd.ExecuteNonQuery();
         }
 
+        // Old histories don't encode what a peer intentionally hid. Only offer
+        // content delivered between versions that both track private deletions.
+        cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'can_offer')";
+        if ((long)cmd.ExecuteScalar()! == 0)
+        {
+            cmd.CommandText = "ALTER TABLE messages ADD COLUMN can_offer INTEGER NOT NULL DEFAULT 0";
+            cmd.ExecuteNonQuery();
+        }
         cmd.CommandText =
             """
             CREATE INDEX IF NOT EXISTS ix_messages_peer ON messages(peer_id, created_utc);
+            CREATE INDEX IF NOT EXISTS ix_messages_offer ON messages(peer_id, sequence) WHERE can_offer = 1 AND is_pending = 0;
+            CREATE INDEX IF NOT EXISTS ix_confirmed_deletions ON shared_deletions(peer_id, sequence) WHERE is_pending = 0;
             CREATE INDEX IF NOT EXISTS ix_messages_outbox ON messages(peer_id, sequence) WHERE is_pending = 1;
 
             CREATE TRIGGER IF NOT EXISTS record_received_message

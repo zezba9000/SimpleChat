@@ -13,65 +13,76 @@ internal sealed class OutboxDelivery(PeerConnection peer, MessageHistory history
     Action<string, string> sent)
 {
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(1);
-    private readonly SemaphoreSlim _sendGate = new(1, 1);
-    private sealed record Receipt(string Id, TaskCompletionSource Stored);
+    private sealed record Receipt(string Id, bool Deletion, TaskCompletionSource Stored);
     private volatile Receipt? _waiting;
 
     public Task Completion { get; private set; } = Task.CompletedTask;
     public void Start() { Wake(); Completion = Task.Run(RunAsync); }
     public void Wake() => _wake.Writer.TryWrite(true);
-    public void ReceivedReceipt(string id)
+    public void ReceivedReceipt(string id, bool deletion = false)
     {
-        if (_waiting is { } receipt && receipt.Id == id)
+        if (_waiting is { } receipt && receipt.Id == id && receipt.Deletion == deletion)
             receipt.Stored.TrySetResult();
     }
 
-    public async Task DeleteForEveryoneAsync(string id, Action removeLocal)
+    private async Task SendAndConfirmAsync(string id, bool deletion, Func<Task> write, CancellationToken ct)
     {
-        // A delete must not overtake FileEnd or a retry already in flight.
-        await _sendGate.WaitAsync(peer.ClosedToken).ConfigureAwait(false);
+        var receipt = (deletion ? peer.SupportsDeleteReceipts : peer.SupportsReceipts)
+            ? new Receipt(id, deletion, new(TaskCreationOptions.RunContinuationsAsynchronously)) : null;
+        _waiting = receipt;
         try
         {
-            await peer.SendImmediateAsync(new DeleteMessage { MessageId = id }, peer.ClosedToken).ConfigureAwait(false);
-            removeLocal();
+            await write().ConfigureAwait(false);
+            if (receipt is not null)
+                await receipt.Stored.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
         }
-        finally { _sendGate.Release(); }
+        finally { _waiting = null; }
     }
 
     private async Task RunAsync()
     {
         var ct = peer.ClosedToken;
         var peerId = peer.RemotePeerId!;
+        // Old peers understand DeleteMessage but cannot confirm it. Send each
+        // deletion once this session; keep it durable for reconnect / upgrade.
+        string? legacyCursor = null;
+        // After queued work, compare acknowledged deletes, then acknowledged
+        // outbound IDs, once per connection. New sends can run between pages.
+        int inventoryPhase = peer.SupportsHistorySync ? 0 : 2;
+        long inventoryCursor = 0;
         try
         {
             await foreach (var _ in _wake.Reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    await _sendGate.WaitAsync(ct).ConfigureAwait(false);
-                    try
+                    if (history.GetNextPendingDeletion(peerId, legacyCursor) is { } id)
                     {
-                        var message = history.GetNextPending(peerId);
-                        if (message is null)
-                            break;
-
-                        _waiting = peer.SupportsReceipts
-                            ? new(message.Id, new(TaskCreationOptions.RunContinuationsAsynchronously)) : null;
-                        await WriteAsync(message, ct).ConfigureAwait(false);
-                        if (_waiting is { } receipt)
-                            await receipt.Stored.Task.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-                        if (history.MarkSent(message.Id, peerId))
-                        {
-                            if (message.Type == ChatMessageType.File)
-                                files.Remove(peerId, message.Id);
-                            sent(peerId, message.Id);
-                        }
+                        await SendAndConfirmAsync(id, true, () => peer.SendImmediateAsync(
+                            new DeleteMessage { MessageId = id }, ct), ct).ConfigureAwait(false);
+                        if (peer.SupportsDeleteReceipts)
+                            history.MarkDeletionSynced(id, peerId);
+                        else
+                            legacyCursor = id;
+                        continue;
                     }
-                    finally
+                    var message = history.GetNextPending(peerId);
+                    if (message is null)
                     {
-                        _waiting = null;
-                        _sendGate.Release();
+                        if (inventoryPhase == 2) break;
+                        var deletions = inventoryPhase == 0;
+                        var page = history.GetOffer(peerId, deletions, inventoryCursor);
+                        if (page.Ids.Length > 0)
+                            await peer.SendImmediateAsync(new HistoryOffer { Deletions = deletions, Ids = page.Ids }, ct).ConfigureAwait(false);
+                        if (page.Ids.Length < HistoryOffer.PageSize) { inventoryPhase++; inventoryCursor = 0; }
+                        else inventoryCursor = page.Cursor;
+                        continue;
                     }
+                    try { await SendAndConfirmAsync(message.Id, false, () => WriteAsync(message, ct), ct).ConfigureAwait(false); }
+                    catch (FileNotFoundException) when (history.GetMessage(message.Id, peerId) is null)
+                    { continue; } // Canceled after selecting the row but before opening the file.
+                    if (history.MarkSent(message.Id, peerId, peer.SupportsHistorySync))
+                        sent(peerId, message.Id);
                 }
             }
         }
@@ -124,7 +135,7 @@ internal sealed class OutboxDelivery(PeerConnection peer, MessageHistory history
 internal sealed class OutboxFiles(string directory, string profileId)
 {
     private readonly string _prefix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profileId))) + "-";
-    private string Snapshot(string peerId, string id) => Path.Combine(directory,
+    public string Snapshot(string peerId, string id) => Path.Combine(directory,
         _prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{peerId.Length}:{peerId}{id}"))));
 
     public async Task StageAsync(string peerId, string id, string source, Action enqueue, CancellationToken ct)
@@ -146,22 +157,23 @@ internal sealed class OutboxFiles(string directory, string profileId)
     public FileStream Open(string peerId, string id) => new(Snapshot(peerId, id), FileMode.Open,
         FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-    // A crash between writing a snapshot and committing its queue row (or
-    // between acknowledging it and removing the file) must not leak the copy.
+    // Keep sent as well as queued snapshots: the sender can export exactly
+    // what was sent, even if the original was moved, deleted, or edited.
     public void CleanAbandoned(MessageHistory history)
     {
         if (!Directory.Exists(directory)) return;
-        HashSet<string> Pending() => history.GetPendingFiles().Select(m => Snapshot(m.PeerId, m.Id)).ToHashSet();
+        HashSet<string> Referenced() => history.GetFiles().Where(m => m.Direction == MessageDirection.Outbound)
+            .Select(m => Snapshot(m.PeerId, m.Id)).ToHashSet();
         try
         {
-            var pending = Pending();
-            foreach (var path in Directory.EnumerateFiles(directory, _prefix + "*").Where(p => !pending.Contains(p)))
+            var retained = Referenced();
+            foreach (var path in Directory.EnumerateFiles(directory, _prefix + "*").Where(p => !retained.Contains(p)))
             {
                 try
                 {
                     // Skip files still being staged or transmitted by another instance.
                     using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                        if (Pending().Contains(path)) continue;
+                        if (Referenced().Contains(path)) continue;
                     File.Delete(path);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

@@ -57,7 +57,7 @@ public class ChatWindowTests
                     var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
                     await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
                     {
-                        PeerId = Guid.NewGuid().ToString("N"), DisplayName = "Morgan"
+                        PeerId = Guid.NewGuid().ToString("N"), DisplayName = "Morgan", SupportsDeleteReceipts = true
                     }, cipher, ct);
                     await connect;
                     while (shell.CurrentPage is not ChatSessionViewModel { IsConnected: true })
@@ -92,6 +92,7 @@ public class ChatWindowTests
                     Click(dialog, dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Delete for everyone")));
                     var deleted = Assert.IsType<DeleteMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
                     Assert.Equal(sent.MessageId, deleted.MessageId);
+                    await MessageFramer.WriteFrameAsync(stream, new DeleteReceiptMessage { MessageId = deleted.MessageId }, cipher, ct);
                     while (chat.Messages.Count != 0)
                         await Task.Delay(10, ct);
                     Assert.Empty(app.History.GetForPeer(chat.PeerId));
@@ -109,7 +110,7 @@ public class ChatWindowTests
                     Click(window, window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "×")));
                     dialog = Assert.Single(window.OwnedWindows);
                     var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
-                    Assert.False(buttons.Single(b => Equals(b.Content, "Delete for everyone")).IsEnabled);
+                    Assert.True(buttons.Single(b => Equals(b.Content, "Delete for everyone")).IsEnabled);
                     Click(dialog, buttons.Single(b => Equals(b.Content, "Delete for me")));
                     while (chat.Messages.Count != 0)
                         await Task.Delay(10, ct);
@@ -171,6 +172,16 @@ public class ChatWindowTests
         Assert.False(badge.IsEffectivelyVisible);
         Assert.Equal("Not ready to send", chat.ComposerText);
         Assert.False(Assert.Single(app.History.GetForPeer(chat.PeerId)).IsPending);
+
+        // History repair can deliver older messages after the current ones.
+        // Even tied timestamps must sort identically live and after reopening.
+        foreach (var id in new[] { "later-id", "earlier-id" })
+            await MessageFramer.WriteFrameAsync(stream, new TextMessage
+            { MessageId = id, Text = id, CreatedUtc = DateTimeOffset.UnixEpoch }, cipher, ct);
+        while (chat.Messages.Count != 3) await Task.Delay(10, ct);
+        var order = new[] { "earlier-id", "later-id", queued.Id };
+        Assert.Equal(order, chat.Messages.Select(m => m.Id));
+        Assert.Equal(order, app.History.GetForPeer(chat.PeerId).Select(m => m.Id));
     }
 
     private static void Stroke(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)

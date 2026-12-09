@@ -8,14 +8,14 @@
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
   <StackPanel Margin="24" Spacing="12">
     <TextBlock Text="Delete this message?" FontSize="20" FontWeight="SemiBold" />
-    <TextBlock Text="Delete only your copy, or ask the connected peer to delete theirs as well." TextWrapping="Wrap" />
-    <TextBlock Text="The peer is offline. Delete for everyone is unavailable until you reconnect."
+    <TextBlock Text="Delete the message from just your chat or from both chats. Separately saved files are not affected." TextWrapping="Wrap" />
+    <TextBlock Text="The peer is offline. If you delete for everyone, their chat will update when you reconnect."
                IsVisible="{Binding !IsConnected}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
     <StackPanel Margin="0,8,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
       <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Click="OnCancel" />
       <Button Content="Delete for me" Click="OnDeleteForMe" />
-      <Button Content="Delete for everyone" IsEnabled="{Binding IsConnected}" Click="OnDeleteForEveryone" />
+      <Button Content="Delete for everyone" Click="OnDeleteForEveryone" />
     </StackPanel>
   </StackPanel>
 </Window>

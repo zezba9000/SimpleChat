@@ -59,8 +59,10 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
 | Paste an image | Copy an image, then choose **Paste image** in the composer |
 | Share a file | **Attach file**, or drag a file onto the conversation |
-| Delete a message | Click **×** on the message, then **Delete for me** or **Delete for everyone**. The latter requires a connected peer. **Cancel** keeps both copies. |
-| Clear a chat | **Clear history** in the chat header |
+| Save an attachment | On a sent or received image or file, choose **Save as…** and select a destination. This works offline. |
+| Enlarge an image | Click the image to open it in a separate window. Resize or maximize the window to see more detail. |
+| Delete a message | Click **×**, then **Delete for me** or **Delete for everyone**. A shared deletion takes effect locally immediately and reaches an offline peer when you reconnect. |
+| Clear a chat | **Clear history** in the chat header removes only your copy of the conversation. |
 
 You can send to a known peer while the chat is offline. Submitted messages show **Queued** and send in order when the peer reconnects, even if you quit in the meantime. An attachment is copied into the outbox when you send it, so moving the original does not interrupt delivery. To cancel an item before delivery starts, delete it locally or clear the chat. Text left in the composer is a draft and is not sent automatically.
 
@@ -75,9 +77,11 @@ Contents typically include:
 
 - `simplechat.db` — known peers, message history, local peer identity
 - `files/` — received file transfers
-- `outbox/` — temporary snapshots of queued outbound files, removed after delivery or cancellation
+- `outbox/` — snapshots of outgoing files, kept with their chat messages so the sender can save the exact bytes later. For files sent by older versions, saving uses the original file if it is still available.
 
-Clearing history deletes message rows from SQLite and cancels queued items. The app keeps the IDs of received messages (without their contents) so a late retry does not restore a deleted message. There is no cloud sync.
+Clearing history removes local messages and their managed attachments and cancels unsent messages. It does not erase originals or files saved separately. The app keeps IDs, not payloads, to remember private deletions and synchronize shared deletions. There is no cloud sync.
+
+On reconnect, two updated peers retry pending messages and shared deletions, then compare IDs for previously confirmed deletions and messages sent with history sync enabled. Only missing content is transferred. A private deletion is not treated as missing content. Earlier versions didn’t record whether a past deletion was shared, so the app does not guess or replay old history on upgrade.
 
 Encryption is intentionally simple (per-connection AES key exchanged during auth). It is not a substitute for strong end-to-end crypto with certificates or authenticated key exchange.
 
@@ -103,7 +107,7 @@ Messages are length-prefixed JSON frames over TCP (4-byte big-endian length + pa
 2. Inbound peer Accept / Deny (or auto-accept if known).
 3. After accept, further frames are AES-256-CBC encrypted (IV prepended per frame).
 
-Supported types include text, image, chunked file transfer, delete, delivery receipt, and ping/pong. Two updated peers confirm delivery after the receiver stores the message; if confirmation is lost, retrying the same message ID does not make a second copy. Older peers do not send receipts, so delivery to them is marked complete after the socket write.
+Two updated peers confirm messages and shared deletions after committing them locally. Duplicate deliveries and deletions are safe to retry. History inventory, message receipts, and delete receipts are negotiated during the handshake. For peers without delete receipts, the app sends the compatible delete command once per connection and retains it until it can be confirmed.
 
 ## Non-goals
 

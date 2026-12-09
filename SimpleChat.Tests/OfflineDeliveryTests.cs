@@ -59,7 +59,72 @@ public sealed class OfflineDeliveryTests : IDisposable
         Assert.Equal(expected[0].Body, received[0].Body);
         Assert.Equal(expected[1].Body, received[1].Body);
         Assert.Equal(data, await File.ReadAllBytesAsync(received[2].FilePath!, Ct));
-        await Until(() => !Directory.EnumerateFiles(Path.Combine(_root.FullName, "a", "outbox")).Any());
+        foreach (var (app, peer) in new[] { (sender, peerId), (receiver, senderId) })
+        {
+            using var image = app.OpenAttachment(expected[1].Id, peer);
+            using var exported = new MemoryStream();
+            await image.CopyToAsync(exported, Ct);
+            Assert.Equal(new byte[] { 5, 6, 7 }, exported.ToArray());
+            using var file = app.OpenAttachment(expected[2].Id, peer);
+            Assert.IsType<FileStream>(file); // Export does not buffer a whole file.
+            exported.SetLength(0);
+            await file.CopyToAsync(exported, Ct);
+            Assert.Equal(data, exported.ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task ReconnectRepairsAcknowledgedHistoryAfterPeerRollbackButHonorsItsPrivateDelete()
+    {
+        string alice, bob, sharedDelete, privateDelete, fileId;
+        var db = Path.Combine(_root.FullName, "b", "chat.db");
+        var checkpoint = Path.Combine(_root.FullName, "checkpoint.db");
+        static void Backup(string from, string to)
+        {
+            using var source = new SqliteConnection($"Data Source={from};Pooling=false");
+            using var destination = new SqliteConnection($"Data Source={to};Pooling=false");
+            source.Open(); destination.Open();
+            source.BackupDatabase(destination);
+        }
+
+        await using (var a = Open("a"))
+        await using (var b = Open("b"))
+        {
+            alice = a.Identity.PeerId; bob = b.Identity.PeerId;
+            b.IncomingConnection += (_, r) => r.Decision.TrySetResult(true);
+            await Task.WhenAll(a.StartAsync(Ct), b.StartAsync(Ct));
+            await a.Connections.ConnectAsync("127.0.0.1", b.Connections.LocalPort, Ct);
+            await a.SendTextAsync(bob, "shared delete after checkpoint");
+            await a.SendTextAsync(bob, "private delete before checkpoint");
+            await Until(() => a.History.GetNextPending(bob) is null && b.History.GetForPeer(alice).Count == 2);
+            var ids = b.History.GetForPeer(alice);
+            (sharedDelete, privateDelete) = (ids[0].Id, ids[1].Id);
+            await b.DeleteMessageAsync(privateDelete, alice, forPeer: false);
+            Backup(db, checkpoint);
+
+            await a.DeleteMessageAsync(sharedDelete, bob, forPeer: true);
+            var path = Path.Combine(_root.FullName, "after.txt");
+            await File.WriteAllTextAsync(path, "retained attachment", Ct);
+            await a.SendFileAsync(bob, path, Ct);
+            File.Delete(path);
+            await Until(() => a.History.GetNextPendingDeletion(bob) is null && a.History.GetNextPending(bob) is null);
+            var file = Assert.Single(b.History.GetForPeer(alice));
+            fileId = file.Id;
+            File.Delete(file.FilePath!); // The checkpoint predates this transfer.
+        }
+        Backup(checkpoint, db);
+        await using var sender = Open("a");
+        await using var receiver = Open("b");
+        Assert.Null(sender.History.GetNextPendingDeletion(bob));
+        Assert.Null(sender.History.GetNextPending(bob)); // Nothing is queued on either side.
+        Assert.Equal(sharedDelete, Assert.Single(receiver.History.GetForPeer(alice)).Id);
+        await Task.WhenAll(sender.StartAsync(Ct), receiver.StartAsync(Ct));
+        await Until(() => receiver.History.GetMessage(sharedDelete, alice) is null &&
+            receiver.History.GetMessage(fileId, alice) is not null && sender.History.GetNextPending(bob) is null);
+        Assert.Equal(fileId, Assert.Single(receiver.History.GetForPeer(alice)).Id);
+        Assert.NotNull(sender.History.GetMessage(privateDelete, bob)); // Private delete was neither propagated nor resurrected.
+        using var reader = new StreamReader(receiver.OpenAttachment(fileId, alice));
+        Assert.Equal("retained attachment", await reader.ReadToEndAsync(Ct));
     }
 
     [Fact]
@@ -201,7 +266,7 @@ public sealed class OfflineDeliveryTests : IDisposable
     }
 
     [Fact]
-    public async Task ReopenReclaimsAbandonedSnapshotsButKeepsPendingFiles()
+    public async Task ReopenReclaimsAbandonedSnapshotsButKeepsPendingAndDeliveredFiles()
     {
         var source = Path.Combine(_root.FullName, "picture.dat");
         await File.WriteAllBytesAsync(source, [1, 2, 3], Ct);
@@ -214,7 +279,7 @@ public sealed class OfflineDeliveryTests : IDisposable
                 await app.SendFileAsync(peer, source, Ct);
             var queued = app.History.GetForPeer(peer);
             keep = queued[0].Id;
-            // These represent both possible file/SQLite crash boundaries.
+            // Deleted rows leave orphans after a crash; delivered rows keep their file.
             Assert.True(app.History.DeleteMessage(queued[1].Id, peer));
             Assert.True(app.History.MarkSent(queued[2].Id, peer));
             Assert.Equal(3, Directory.GetFiles(dir).Length);
@@ -227,9 +292,10 @@ public sealed class OfflineDeliveryTests : IDisposable
         await using var reopened = Open("a");
         Assert.False(File.Exists(partial));
         Assert.True(File.Exists(completed));
-        Assert.Single(Directory.GetFiles(dir));
+        Assert.Equal(2, Directory.GetFiles(dir).Length);
         Assert.Equal(keep, reopened.History.GetNextPending(peer)!.Id);
-        Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(Directory.GetFiles(dir).Single(), Ct));
+        foreach (var snapshot in Directory.GetFiles(dir))
+            Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(snapshot, Ct));
     }
 
     [Fact]

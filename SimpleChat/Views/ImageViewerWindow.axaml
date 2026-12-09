@@ -1,0 +1,10 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        x:Class="SimpleChat.Views.ImageViewerWindow"
+        x:DataType="vm:ChatMessageViewModel"
+        Title="Shared image — SimpleChat" Icon="/Assets/icon.ico"
+        Width="800" Height="600" MinWidth="200" MinHeight="160"
+        CanResize="True" CanMaximize="True" WindowStartupLocation="CenterOwner">
+  <Image Source="{Binding Image}" Stretch="Uniform" AutomationProperties.Name="Shared image" />
+</Window>

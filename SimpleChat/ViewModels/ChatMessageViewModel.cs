@@ -25,6 +25,7 @@ public partial class ChatMessageViewModel : ViewModelBase
     public bool IsText => Message.Type == ChatMessageType.Text;
     public bool IsImage => Message.Type == ChatMessageType.Image;
     public bool IsFile => Message.Type == ChatMessageType.File;
+    public bool IsAttachment => IsImage || IsFile;
     public string? Text => Message.Body;
     public string? FileName => Message.FileName ?? Message.Body;
     public string? FilePath => Message.FilePath;
@@ -33,6 +34,7 @@ public partial class ChatMessageViewModel : ViewModelBase
     public string DeleteActionLabel => $"Delete {(IsPending ? "queued" : IsOutbound ? "sent" : "received")} message from {Timestamp}";
     public bool IsLongText { get; }
     public Bitmap? Image { get; }
+    public bool HasImagePreview => Image is not null;
 
     internal void MarkSent()
     {
@@ -49,7 +51,7 @@ public partial class ChatMessageViewModel : ViewModelBase
         try
         {
             const string marker = ";base64,";
-            var idx = message.Body.IndexOf(marker, StringComparison.Ordinal);
+            var idx = message.Body.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
             if (idx < 0)
                 return null;
             var bytes = Convert.FromBase64String(message.Body[(idx + marker.Length)..]);

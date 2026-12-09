@@ -77,7 +77,20 @@ public partial class ChatSessionViewModel : ViewModelBase
             // callback runs. Never recreate the bubble from a stale event.
             var stored = _app.History.GetMessage(message.Id, PeerId);
             if (stored is not null)
-                Messages.Add(new ChatMessageViewModel(stored));
+            {
+                // Put a delayed/repaired message in its original place in the
+                // open chat, using the same ordering as a freshly loaded history.
+                int lo = 0, hi = Messages.Count;
+                while (lo < hi)
+                {
+                    var mid = lo + (hi - lo) / 2;
+                    var other = Messages[mid].Message;
+                    int cmp = other.CreatedUtc.CompareTo(stored.CreatedUtc);
+                    if (cmp < 0 || (cmp == 0 && string.CompareOrdinal(other.Id, stored.Id) < 0)) lo = mid + 1;
+                    else hi = mid;
+                }
+                Messages.Insert(lo, new ChatMessageViewModel(stored));
+            }
         });
     }
 
@@ -106,17 +119,6 @@ public partial class ChatSessionViewModel : ViewModelBase
     }
 
     private bool CanSendText() => !string.IsNullOrWhiteSpace(ComposerText);
-
-    // The peer may have left while the deletion dialog was open.
-    private bool EnsureConnected(string offlineMessage)
-    {
-        if (IsConnected && _app.Connections.GetConnection(PeerId)?.IsConnected == true)
-            return true;
-
-        IsConnected = false;
-        ActionError = offlineMessage;
-        return false;
-    }
 
     [RelayCommand(CanExecute = nameof(CanSendText))]
     private async Task SendTextAsync()
@@ -179,6 +181,27 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
+    internal async Task SaveAttachmentAsAsync(ChatMessageViewModel message,
+        Func<FilePickerSaveOptions, Task<IStorageFile?>> pickDestination, CancellationToken ct = default)
+    {
+        if (!message.IsAttachment || message.Message.PeerId != PeerId)
+            return;
+
+        ActionError = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var destination = await pickDestination(AttachmentSave.PickerOptions(message.Message));
+            if (destination is not null)
+                await AttachmentSave.WriteAsync(() => _app.OpenAttachment(message.Id, PeerId), destination, ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ActionError = $"Couldn't save the attachment: {ex.Message}";
+        }
+    }
+
     [RelayCommand]
     private async Task PasteImageAsync()
     {
@@ -213,8 +236,6 @@ public partial class ChatSessionViewModel : ViewModelBase
             return;
 
         var forEveryone = choice == DeleteMessageChoice.ForEveryone;
-        if (forEveryone && !EnsureConnected("Reconnect to delete this message for everyone."))
-            return;
 
         ActionError = null;
         try

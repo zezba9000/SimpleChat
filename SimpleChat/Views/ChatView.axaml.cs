@@ -54,6 +54,20 @@ public partial class ChatView : UserControl
         await session.DeleteMessageAsync(message, choice);
     }
 
+    private async void OnSaveAttachment(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ChatMessageViewModel message }
+            && DataContext is ChatSessionViewModel session && TopLevel.GetTopLevel(this) is { } owner)
+            await session.SaveAttachmentAsAsync(message, owner.StorageProvider.SaveFilePickerAsync);
+    }
+
+    private void OnOpenImage(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ChatMessageViewModel { Image: not null } message }
+            && TopLevel.GetTopLevel(this) is Window owner)
+            new ImageViewerWindow { DataContext = message }.Show(owner);
+    }
+
     private void OnDragOver(object? sender, DragEventArgs e)
     {
         e.DragEffects = DataContext is ChatSessionViewModel && e.DataTransfer.Contains(DataFormat.File)

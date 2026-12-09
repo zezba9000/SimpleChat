@@ -23,8 +23,7 @@ public sealed class ChatAppService : IAsyncDisposable
         Identity = new LocalIdentityStore(_db).GetOrCreate();
         Connections = new ConnectionManager(Peers, Identity, enablePortMapping, enableLanDiscovery);
 
-        var dataDir = Path.GetDirectoryName(dbPath)
-                      ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SimpleChat");
+        var dataDir = Path.GetDirectoryName(Path.GetFullPath(dbPath))!;
         _filesDirectory = Path.Combine(dataDir, "files");
         _outboxFiles = new OutboxFiles(Path.Combine(dataDir, "outbox"), Identity.PeerId);
         _outboxFiles.CleanAbandoned(History);
@@ -105,7 +104,7 @@ public sealed class ChatAppService : IAsyncDisposable
             PeerId = peerId,
             Direction = MessageDirection.Outbound,
             Type = ChatMessageType.File,
-            FilePath = filePath,
+            FilePath = _outboxFiles.Snapshot(peerId, messageId),
             FileName = fileName,
             Body = fileName,
             CreatedUtc = DateTimeOffset.UtcNow
@@ -129,43 +128,89 @@ public sealed class ChatAppService : IAsyncDisposable
     private void PublishQueued(ChatMessage message)
     {
         MessageAdded?.Invoke(this, message);
-        if (Connections.GetConnection(message.PeerId) is { } connection && _deliveries.TryGetValue(connection, out var delivery))
+        WakePeer(message.PeerId);
+    }
+
+    private void WakePeer(string peerId)
+    {
+        if (Connections.GetConnection(peerId) is { } connection && _deliveries.TryGetValue(connection, out var delivery))
             delivery.Wake();
     }
 
-    public async Task DeleteMessageAsync(string messageId, string peerId, bool forPeer)
+    public Stream OpenAttachment(string messageId, string peerId)
     {
-        // Keep the local copy if the peer disconnects before the request can be sent.
-        if (!forPeer)
-            DeleteLocal(messageId, peerId);
-        else if (Connections.GetConnection(peerId) is { } connection && _deliveries.TryGetValue(connection, out var delivery))
-            await delivery.DeleteForEveryoneAsync(messageId, () => DeleteLocal(messageId, peerId)).ConfigureAwait(false);
-        else
-            throw new InvalidOperationException("The peer is offline.");
+        var message = History.GetMessage(messageId, peerId) ?? throw new FileNotFoundException("The message was deleted.");
+        if (message.Type == ChatMessageType.Image && message.Body is { } data)
+        {
+            const string separator = ";base64,";
+            var split = data.IndexOf(separator, StringComparison.OrdinalIgnoreCase);
+            if (split < 0) throw new InvalidDataException("This image has no saved data.");
+            return new MemoryStream(Convert.FromBase64String(data[(split + separator.Length)..]), writable: false);
+        }
+        if (message.Type != ChatMessageType.File)
+            throw new InvalidOperationException("This message has no attachment.");
+        if (message.Direction == MessageDirection.Outbound)
+        {
+            try { return _outboxFiles.Open(peerId, messageId); }
+            catch (IOException ex) when (!message.IsPending && ex is (FileNotFoundException or DirectoryNotFoundException))
+            {
+                // Older versions discarded sent snapshots and kept only the original path.
+            }
+        }
+        if (message.FilePath is null || !File.Exists(message.FilePath))
+            throw new FileNotFoundException("This file is no longer available on this device.");
+        return new FileStream(message.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
     }
 
-    private void DeleteLocal(string messageId, string peerId)
+    public Task DeleteMessageAsync(string messageId, string peerId, bool forPeer)
+    {
+        RemoveMessage(messageId, peerId, forPeer ? History.DeleteForEveryone : History.DeleteMessage);
+        if (forPeer) WakePeer(peerId);
+        return Task.CompletedTask;
+    }
+
+    private void RemoveMessage(string messageId, string peerId, Func<string, string, bool> remove)
     {
         lock (_queueGate)
         {
-            if (!History.DeleteMessage(messageId, peerId))
-                return;
-            _outboxFiles.Remove(peerId, messageId);
+            var old = History.GetMessage(messageId, peerId);
+            if (!remove(messageId, peerId) || old is null) return;
+            RemoveAttachment(old);
         }
         MessageDeleted?.Invoke(this, messageId);
+    }
+
+    private void RemoveAttachment(ChatMessage message)
+    {
+        if (message.Type != ChatMessageType.File) return;
+        try
+        {
+            if (message.Direction == MessageDirection.Outbound)
+                _outboxFiles.Remove(message.PeerId, message.Id); // Never remove a sender's original.
+            else if (message.FilePath is { } path && string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _filesDirectory,
+                         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                File.Delete(path); // Only the app-managed received copy, never a separate export.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The history change already committed. A locked file must not
+            // prevent the UI notification or the deletion from reaching the peer.
+            System.Diagnostics.Trace.TraceWarning("Could not remove chat attachment: {0}", ex.Message);
+        }
     }
 
     public void ClearHistory(string? peerId = null)
     {
         lock (_queueGate)
         {
-            var files = History.GetPendingFiles(peerId);
+            var files = History.GetFiles(peerId);
             if (peerId is null)
                 History.ClearAll();
             else
                 History.ClearForPeer(peerId);
             foreach (var message in files)
-                _outboxFiles.Remove(message.PeerId, message.Id);
+                RemoveAttachment(message);
         }
     }
 
@@ -181,6 +226,25 @@ public sealed class ChatAppService : IAsyncDisposable
             case MessageReceipt receipt:
                 if (_deliveries.TryGetValue(connection, out var delivery))
                     delivery.ReceivedReceipt(receipt.MessageId);
+                break;
+            case DeleteReceiptMessage deleteReceipt:
+                if (connection.SupportsDeleteReceipts && _deliveries.TryGetValue(connection, out var session))
+                    session.ReceivedReceipt(deleteReceipt.MessageId, deletion: true);
+                break;
+            case HistoryOffer offer when connection.SupportsHistorySync:
+                ValidateIds(offer.Ids);
+                var missing = History.MissingFromOffer(peerId, offer);
+                if (offer.Deletions)
+                {
+                    foreach (var id in missing)
+                        RemoveMessage(id, peerId, History.ApplyRemoteDeletion);
+                }
+                else if (missing.Length != 0)
+                    connection.RequestHistory(missing);
+                break;
+            case HistoryRequest request when connection.SupportsHistorySync:
+                ValidateIds(request.Ids);
+                if (History.RequeueRequested(peerId, request.Ids)) WakePeer(peerId);
                 break;
             case TextMessage text:
             {
@@ -241,15 +305,23 @@ public sealed class ChatAppService : IAsyncDisposable
                 break;
             }
             case DeleteMessage delete:
-                DeleteLocal(delete.MessageId, peerId);
+                RemoveMessage(delete.MessageId, peerId, History.ApplyRemoteDeletion);
+                if (connection.SupportsDeleteReceipts)
+                    connection.TryQueueDeleteReceipt(delete.MessageId);
                 break;
         }
+    }
+
+    private static void ValidateIds(string[]? ids)
+    {
+        if (ids is null || ids.Length > HistoryOffer.PageSize || ids.Any(string.IsNullOrEmpty))
+            throw new InvalidDataException("Invalid history sync page.");
     }
 
     private void StoreReceived(PeerConnection peer, ChatMessage message)
     {
         bool inserted = false;
-        try { inserted = History.TryInsertReceived(message); }
+        try { lock (_queueGate) inserted = History.TryInsertReceived(message); }
         finally
         {
             if (!inserted && message.FilePath is { } duplicateOrUncommittedFile)

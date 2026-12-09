@@ -46,6 +46,8 @@ public sealed class PeerConnection : IAsyncDisposable
     public bool IsAuthenticated { get; private set; }
     public bool IsConnected => _client.Connected;
     internal bool SupportsReceipts { get; set; }
+    internal bool SupportsDeleteReceipts { get; set; }
+    internal bool SupportsHistorySync { get; set; }
     internal CancellationToken ClosedToken => _cts.Token;
     internal Task<bool> Authentication => _authentication.Task;
 
@@ -103,6 +105,8 @@ public sealed class PeerConnection : IAsyncDisposable
     // The receive loop must keep reading while the send loop flushes receipts.
     // If already closed, the sender retries the same message on the next session.
     internal void TryQueueReceipt(string id) => _sendQueue.Writer.TryWrite(new MessageReceipt { MessageId = id });
+    internal void TryQueueDeleteReceipt(string id) => _sendQueue.Writer.TryWrite(new DeleteReceiptMessage { MessageId = id });
+    internal void RequestHistory(string[] ids) => _sendQueue.Writer.TryWrite(new HistoryRequest { Ids = ids });
 
     public async Task SendImmediateAsync(ProtocolMessage message, CancellationToken ct = default)
     {

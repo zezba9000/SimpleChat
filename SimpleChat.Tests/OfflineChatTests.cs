@@ -91,7 +91,7 @@ public class OfflineChatTests
                     Stroke(window, PhysicalKey.Space);
                     var dialog = Assert.Single(window.OwnedWindows);
                     Assert.True(ButtonNamed(dialog, "Cancel").IsFocused);
-                    Assert.False(ButtonNamed(dialog, "Delete for everyone").IsEffectivelyEnabled);
+                    Assert.True(ButtonNamed(dialog, "Delete for everyone").IsEffectivelyEnabled);
                     dialog.Close(); // Closing via the title bar must also mean Cancel.
                     Dispatcher.UIThread.RunJobs();
                     Assert.Single(vm.Messages);
@@ -106,12 +106,13 @@ public class OfflineChatTests
                     vm.SetConnected(true);
                     Assert.True(everyone.IsEffectivelyEnabled);
                     vm.SetConnected(false);
-                    Assert.False(everyone.IsEffectivelyEnabled);
-                    Assert.True(ButtonNamed(dialog, "Delete for me").Focus());
+                    Assert.True(everyone.IsEffectivelyEnabled);
+                    Assert.True(everyone.Focus());
                     Stroke(dialog, PhysicalKey.Space);
                     while (vm.Messages.Count != 0)
                         await Task.Delay(10, ct);
                     Assert.Empty(app.History.GetForPeer(peer.PeerId));
+                    Assert.Equal(message.Id, app.History.GetNextPendingDeletion(peer.PeerId));
 
                     Assert.True(box.Focus());
                     Stroke(window, PhysicalKey.NumPadEnter);
@@ -133,7 +134,7 @@ public class OfflineChatTests
                     Assert.True(cancelQueued.Focus());
                     Stroke(window, PhysicalKey.Space);
                     dialog = Assert.Single(window.OwnedWindows);
-                    Assert.False(ButtonNamed(dialog, "Delete for everyone").IsEffectivelyEnabled);
+                    Assert.True(ButtonNamed(dialog, "Delete for everyone").IsEffectivelyEnabled);
                     Assert.True(ButtonNamed(dialog, "Delete for me").Focus());
                     Stroke(dialog, PhysicalKey.Space);
                     while (vm.Messages.Count != 0)

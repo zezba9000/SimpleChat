@@ -13,6 +13,9 @@ namespace SimpleChat.Models;
 [JsonDerivedType(typeof(FileChunkMessage), "FileChunk")]
 [JsonDerivedType(typeof(FileEndMessage), "FileEnd")]
 [JsonDerivedType(typeof(DeleteMessage), "DeleteMessage")]
+[JsonDerivedType(typeof(DeleteReceiptMessage), "DeleteReceipt")]
+[JsonDerivedType(typeof(HistoryOffer), "HistoryOffer")]
+[JsonDerivedType(typeof(HistoryRequest), "HistoryRequest")]
 [JsonDerivedType(typeof(MessageReceipt), "Receipt")]
 [JsonDerivedType(typeof(PingMessage), "Ping")]
 [JsonDerivedType(typeof(PongMessage), "Pong")]
@@ -31,6 +34,8 @@ public sealed class AuthHelloMessage : ProtocolMessage
     public int? PublicPort { get; init; }
     public string? ExpectedPeerId { get; init; }
     public bool SupportsReceipts { get; init; }
+    public bool SupportsDeleteReceipts { get; init; }
+    public bool SupportsHistorySync { get; init; }
 
     public int? ReconnectPortFor(IPAddress observedAddress)
     {
@@ -54,6 +59,8 @@ public sealed class AuthAcceptMessage : ProtocolMessage
     public required string PeerId { get; init; }
     public required string DisplayName { get; init; }
     public bool SupportsReceipts { get; init; }
+    public bool SupportsDeleteReceipts { get; init; }
+    public bool SupportsHistorySync { get; init; }
 }
 
 public sealed class AuthDenyMessage : ProtocolMessage
@@ -99,6 +106,24 @@ public sealed class FileEndMessage : ProtocolMessage
 public sealed class DeleteMessage : ProtocolMessage
 {
     public required string MessageId { get; init; }
+}
+
+public sealed class DeleteReceiptMessage : ProtocolMessage
+{
+    public required string MessageId { get; init; }
+}
+
+// Payload-free inventory, scoped to the authenticated conversation.
+public sealed class HistoryOffer : ProtocolMessage
+{
+    internal const int PageSize = 128;
+    public bool Deletions { get; init; }
+    public required string[] Ids { get; init; }
+}
+
+public sealed class HistoryRequest : ProtocolMessage
+{
+    public required string[] Ids { get; init; }
 }
 
 public sealed class MessageReceipt : ProtocolMessage

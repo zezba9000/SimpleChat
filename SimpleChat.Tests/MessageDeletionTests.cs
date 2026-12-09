@@ -37,7 +37,12 @@ public class MessageDeletionTests
             var sent = Assert.Single(a.History.GetForPeer(b.Identity.PeerId));
             // SendFileAsync now accepts into the durable outbox. Test deletion
             // of a delivered file, not cancellation of a still-queued one.
-            Assert.Equal(sent.Id, (await fileReceived.WaitAsync(ct)).Id);
+            var received = await fileReceived.WaitAsync(ct);
+            Assert.Equal(sent.Id, received.Id);
+            var download = Path.Combine(root.FullName, "my-download.bin");
+            await using (var originalBytes = b.OpenAttachment(sent.Id, a.Identity.PeerId))
+            await using (var saved = File.Create(download))
+                await originalBytes.CopyToAsync(saved, ct);
             var removed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             b.MessageDeleted += (_, id) => removed.TrySetResult(id);
             await a.DeleteMessageAsync(sent.Id, b.Identity.PeerId, forPeer: true);
@@ -46,6 +51,9 @@ public class MessageDeletionTests
             Assert.Empty(a.History.GetForPeer(b.Identity.PeerId));
             Assert.Equal(image.Id, Assert.Single(b.History.GetForPeer(a.Identity.PeerId)).Id);
             Assert.True(File.Exists(source));
+            Assert.Equal(await File.ReadAllBytesAsync(source, ct), await File.ReadAllBytesAsync(download, ct));
+            Assert.False(File.Exists(sent.FilePath));
+            Assert.False(File.Exists(received.FilePath));
         }
         finally
         {
