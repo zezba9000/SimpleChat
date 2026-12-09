@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using SimpleChat.Models;
 using SimpleChat.Persistence;
@@ -22,9 +21,10 @@ public sealed class ConnectionManager : IAsyncDisposable
     private readonly HashSet<PeerConnection> _sockets = new();
     private readonly HashSet<string> _accepting = new();
     private readonly HashSet<string> _dialing = new();
-    private readonly HashSet<string> _suppressAutoDial = new();
+    private readonly ReconnectRoutes _routes = new();
     private readonly SemaphoreSlim _retryWakeup = new(0, 1);
-    private readonly PortMapper _portMapper = new();
+    private readonly PortMapper _portMapper;
+    private readonly LanDiscovery? _discovery;
     private readonly bool _enablePortMapping;
     private readonly CancellationTokenSource _shutdown = new();
     private CancellationTokenRegistration _startupCancellation;
@@ -33,48 +33,38 @@ public sealed class ConnectionManager : IAsyncDisposable
     private Task? _disposeTask;
     private Task _acceptTask = Task.CompletedTask;
     private Task _reconnectTask = Task.CompletedTask;
-    private int _localPort;
+    private Task _discoveryTask = Task.CompletedTask;
+    private Task _mappingTask = Task.CompletedTask;
+    private volatile int _localPort;
+    private volatile IPAddress? _connectedLanAddress;
 
-    public ConnectionManager(KnownPeerStore peers, LocalIdentity identity, bool enablePortMapping = true)
+    public ConnectionManager(KnownPeerStore peers, LocalIdentity identity, bool enablePortMapping = true,
+        bool enableLanDiscovery = true)
+        : this(peers, identity, enablePortMapping ? new PortMapper() : null, enableLanDiscovery ? new LanDiscovery() : null) { }
+
+    internal ConnectionManager(KnownPeerStore peers, LocalIdentity identity, PortMapper? portMapper, LanDiscovery? discovery)
     {
         _peers = peers;
         _identity = identity;
-        _enablePortMapping = enablePortMapping;
+        _enablePortMapping = portMapper is not null;
+        _portMapper = portMapper ?? new PortMapper();
+        _discovery = discovery;
     }
 
     public PortMapper PortMapper => _portMapper;
     public int LocalPort => _localPort;
 
     /// <summary>Public/NAT-mapped endpoint when available; otherwise null.</summary>
-    public string? ExternalEndpoint => _portMapper.IsMapped ? _portMapper.ExternalEndpoint : null;
+    public string? ExternalEndpoint => _portMapper.ExternalEndpoint;
 
     /// <summary>LAN IP and listen port for local / same-network sharing.</summary>
     public string? LocalEndpoint =>
-        _localPort > 0 ? $"{ResolveLocalIPv4()}:{_localPort}" : null;
+        _localPort > 0 ? $"{LanInterface.SelectLocalAddress(LanInterface.Enumerate(), _connectedLanAddress, _portMapper.LocalAddress)}:{_localPort}" : null;
 
     /// <summary>Preferred shareable endpoint (external if mapped, else local).</summary>
     public string? ShareEndpoint => ExternalEndpoint ?? LocalEndpoint;
 
-    private static string ResolveLocalIPv4()
-    {
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            if (nic.OperationalStatus != OperationalStatus.Up)
-                continue;
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-                continue;
-
-            foreach (var address in nic.GetIPProperties().UnicastAddresses)
-            {
-                if (address.Address.AddressFamily == AddressFamily.InterNetwork
-                    && !IPAddress.IsLoopback(address.Address))
-                    return address.Address.ToString();
-            }
-        }
-
-        return "127.0.0.1";
-    }
-
+    public event EventHandler? PortMappingChanged;
     public event EventHandler<IncomingConnectionRequest>? IncomingConnection;
     public event EventHandler<PeerConnection>? PeerConnected;
     public event EventHandler<PeerConnection>? PeerDisconnected;
@@ -83,10 +73,13 @@ public sealed class ConnectionManager : IAsyncDisposable
     public Task StartAsync(CancellationToken ct = default)
     {
         lock (_gate)
-            return _startTask ??= StartCoreAsync(ct);
+        {
+            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            return _startTask ??= Task.Run(() => StartCore(ct));
+        }
     }
 
-    private async Task StartCoreAsync(CancellationToken ct)
+    private void StartCore(CancellationToken ct)
     {
         _startupCancellation = ct.Register(_shutdown.Cancel);
         var lifetime = _shutdown.Token;
@@ -104,15 +97,29 @@ public sealed class ConnectionManager : IAsyncDisposable
         {
             _localPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _peers.Database.SaveListenPort(_localPort);
-            if (_enablePortMapping)
-                await _portMapper.TryMapAsync(_localPort, lifetime).ConfigureAwait(false);
             lifetime.ThrowIfCancellationRequested();
+            _portMapper.SetListening(_localPort, _enablePortMapping);
             _acceptTask = AcceptLoopAsync(_listener, lifetime);
             _reconnectTask = Task.Run(() => ReconnectKnownPeersAsync(lifetime));
+            if (_discovery is not null)
+            {
+                foreach (var peer in _peers.GetAll())
+                    _discovery.Remember(peer.PeerId);
+                _discoveryTask = Task.Run(() => _discovery.RunAsync(_identity.PeerId, _localPort, OnLanRoute, lifetime));
+            }
+            if (_enablePortMapping)
+                _mappingTask = Task.Run(async () =>
+                {
+                    await _portMapper.TryMapAsync(_localPort, lifetime).ConfigureAwait(false);
+                    if (!lifetime.IsCancellationRequested)
+                        PortMappingChanged?.Invoke(this, EventArgs.Empty);
+                });
         }
         catch
         {
+            _shutdown.Cancel();
             _listener.Stop();
+            _localPort = 0;
             throw;
         }
     }
@@ -158,10 +165,11 @@ public sealed class ConnectionManager : IAsyncDisposable
     public Task<PeerConnection> ConnectAsync(string host, int port, CancellationToken ct = default) =>
         DialAsync(host, port, expectedId: null, ct);
 
-    private async Task<PeerConnection> DialAsync(string host, int port, string? expectedId, CancellationToken ct)
+    private async Task<PeerConnection> DialAsync(string host, int port, string? expectedId, CancellationToken ct,
+        IPAddress? localAddress = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
-        var client = new TcpClient();
+        var client = localAddress is null ? new TcpClient() : new TcpClient(new IPEndPoint(localAddress, 0));
         try
         {
             await client.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
@@ -188,6 +196,7 @@ public sealed class ConnectionManager : IAsyncDisposable
                 PeerId = _identity.PeerId,
                 DisplayName = _identity.DisplayName,
                 SessionKeyBase64 = Convert.ToBase64String(key),
+                SupportsReceipts = true,
                 ListenPort = _localPort > 0 ? _localPort : null,
                 PublicPort = _portMapper.PublicPort,
                 ExpectedPeerId = expectedId
@@ -200,11 +209,14 @@ public sealed class ConnectionManager : IAsyncDisposable
                     reply is AuthAcceptMessage other && other.PeerId != expectedId))
                 {
                     lock (_gate)
-                        _suppressAutoDial.Add(expectedId);
+                        _routes.Reject(expectedId, new IPEndPoint(IPAddress.Parse(host), port));
                     return false;
                 }
-                return reply is AuthAcceptMessage accept &&
-                    Activate(connection, accept.PeerId, accept.DisplayName, connection.RemoteEndPoint?.Port);
+                if (reply is not AuthAcceptMessage accept)
+                    return false;
+                connection.SupportsReceipts = accept.SupportsReceipts;
+                return Activate(connection, accept.PeerId, accept.DisplayName, connection.RemoteEndPoint?.Port,
+                    LocalLinkAddress(connection));
             });
             return connection;
         }
@@ -267,13 +279,23 @@ public sealed class ConnectionManager : IAsyncDisposable
                     return false;
                 }
             }
+            // An on-link LAN may use publicly routable addresses. It still
+            // reaches the listener directly rather than through the WAN mapping.
+            var local = LocalLinkAddress(connection);
+            var port = local is not null
+                ? (hello.ListenPort is > 0 and <= 65535 ? hello.ListenPort : null)
+                : hello.ReconnectPortFor(connection.RemoteEndPoint!.Address);
+            // Once the caller observes Accept it can disconnect immediately.
+            // Commit the user's decision before telling it to remember us.
+            RememberPeer(connection, hello.PeerId, hello.DisplayName, port);
             await connection.SendImmediateAsync(new AuthAcceptMessage
             {
                 PeerId = _identity.PeerId,
+                SupportsReceipts = true,
                 DisplayName = _identity.DisplayName
             }, ct).ConfigureAwait(false);
-            var port = hello.ReconnectPortFor(connection.RemoteEndPoint!.Address);
-            return Activate(connection, hello.PeerId, hello.DisplayName, port);
+            connection.SupportsReceipts = hello.SupportsReceipts;
+            return Activate(connection, hello.PeerId, hello.DisplayName, port, local);
         }
         finally
         {
@@ -282,27 +304,41 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
     }
 
-    private bool Activate(PeerConnection connection, string peerId, string name, int? port)
+    private static IPAddress? LocalLinkAddress(PeerConnection connection)
+    {
+        if (connection.LocalEndPoint?.Address is not { } address || connection.RemoteEndPoint is not { } remote)
+            return null;
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        return LanInterface.Enumerate().Any(l => l.Address.Equals(address) && l.IsOnLink(remote.Address)) ? address : null;
+    }
+
+    private bool Activate(PeerConnection connection, string peerId, string name, int? port, IPAddress? local)
     {
         lock (_gate)
         {
             if (_shutdown.IsCancellationRequested || string.IsNullOrWhiteSpace(peerId) || peerId == _identity.PeerId ||
                 _connections.ContainsKey(peerId) || (!connection.IsInbound && _accepting.Contains(peerId)))
                 return false;
-            _peers.Upsert(new KnownPeer
-            {
-                PeerId = peerId,
-                DisplayName = name,
-                LastHost = port.HasValue ? connection.RemoteEndPoint?.Address.ToString() : null,
-                LastPort = port,
-                CreatedUtc = DateTimeOffset.UtcNow
-            });
+            if (!connection.IsInbound)
+                RememberPeer(connection, peerId, name, port);
             connection.MarkAuthenticated(peerId, name);
-            _suppressAutoDial.Remove(peerId);
+            _routes.Connected(peerId);
+            if (local is not null) _connectedLanAddress = local;
             _connections.Add(peerId, connection);
             PeerConnected?.Invoke(this, connection);
             return true;
         }
+    }
+
+    private void RememberPeer(PeerConnection connection, string peerId, string name, int? port)
+    {
+        _peers.Upsert(new KnownPeer
+        {
+            PeerId = peerId, DisplayName = name,
+            LastHost = port.HasValue ? connection.RemoteEndPoint?.Address.ToString() : null,
+            LastPort = port, CreatedUtc = DateTimeOffset.UtcNow
+        });
+        _discovery?.Remember(peerId);
     }
 
     private void RemoveConnection(PeerConnection connection)
@@ -331,6 +367,26 @@ public sealed class ConnectionManager : IAsyncDisposable
         get { lock (_gate) return _connections.Values.ToArray(); }
     }
 
+    private void OnLanRoute(string id, PeerRoute route)
+    {
+        lock (_gate)
+        {
+            if (id == _identity.PeerId || _shutdown.IsCancellationRequested) return;
+            if (_routes.Observe(id, route) && !_connections.ContainsKey(id) && _retryWakeup.CurrentCount == 0)
+                _retryWakeup.Release();
+        }
+    }
+
+    private PeerRoute[] RoutesFor(KnownPeer peer)
+    {
+        lock (_gate)
+        {
+            if (peer.PeerId == _identity.PeerId || _connections.ContainsKey(peer.PeerId) || _accepting.Contains(peer.PeerId))
+                return [];
+            return _routes.Candidates(peer);
+        }
+    }
+
     private async Task ReconnectKnownPeersAsync(CancellationToken ct)
     {
         var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct };
@@ -341,35 +397,38 @@ public sealed class ConnectionManager : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             await Parallel.ForEachAsync(_peers.GetAll(), options, async (peer, token) =>
             {
-                if (peer.PeerId == _identity.PeerId || peer.LastPort is not (> 0 and <= 65535) ||
-                    !IPAddress.TryParse(peer.LastHost, out var address) || !IsIndividualAddress(address))
-                    return;
-                lock (_gate)
-                {
-                    if (_suppressAutoDial.Contains(peer.PeerId) || _connections.ContainsKey(peer.PeerId) || _accepting.Contains(peer.PeerId))
-                        return;
-                }
+                var routes = RoutesFor(peer);
+                if (routes.Length == 0) return;
                 if (string.CompareOrdinal(_identity.PeerId, peer.PeerId) > 0)
                     await Task.Delay(TimeSpan.FromMilliseconds(300), token).ConfigureAwait(false);
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(4));
-                PeerConnection? connection = null;
-                try
+                foreach (var route in routes)
                 {
-                    connection = await DialAsync(address.ToString(), peer.LastPort.Value, peer.PeerId, deadline.Token).ConfigureAwait(false);
-                    // Bound the handshake too: a saved endpoint may now host something else.
-                    await connection.Authentication.WaitAsync(deadline.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
-                {
-                    token.ThrowIfCancellationRequested();
-                }
-                finally
-                {
-                    if (connection is not null && !connection.Authentication.IsCompletedSuccessfully)
-                        await connection.DisposeAsync().ConfigureAwait(false);
                     lock (_gate)
-                        _dialing.Remove(peer.PeerId);
+                    {
+                        if (_connections.ContainsKey(peer.PeerId) || _accepting.Contains(peer.PeerId)) break;
+                        if (_routes.IsRejected(peer.PeerId, route.Remote)) continue;
+                    }
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                    PeerConnection? connection = null;
+                    try
+                    {
+                        connection = await DialAsync(route.Remote.Address.ToString(), route.Remote.Port, peer.PeerId,
+                            deadline.Token, route.LocalAddress).ConfigureAwait(false);
+                        // Bound the handshake too: a saved endpoint may now host something else.
+                        if (await connection.Authentication.WaitAsync(deadline.Token).ConfigureAwait(false)) break;
+                    }
+                    catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                    }
+                    finally
+                    {
+                        if (connection is not null && !connection.Authentication.IsCompletedSuccessfully)
+                            await connection.DisposeAsync().ConfigureAwait(false);
+                        lock (_gate)
+                            _dialing.Remove(peer.PeerId);
+                    }
                 }
             }).ConfigureAwait(false);
 
@@ -382,15 +441,6 @@ public sealed class ConnectionManager : IAsyncDisposable
             else
                 backoff = Math.Min(backoff + 1, backoffSeconds.Length - 1);
         }
-    }
-
-    private static bool IsIndividualAddress(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-        return address.AddressFamily == AddressFamily.InterNetwork
-            ? !address.Equals(IPAddress.Any) && address.GetAddressBytes()[0] < 224
-            : !address.Equals(IPAddress.IPv6Any) && !address.IsIPv6Multicast;
     }
 
     public ValueTask DisposeAsync()
@@ -413,7 +463,8 @@ public sealed class ConnectionManager : IAsyncDisposable
             sockets = _sockets.ToArray();
         foreach (var connection in sockets)
             connection.Close();
-        try { await Task.WhenAll(_acceptTask, _reconnectTask).ConfigureAwait(false); } catch (OperationCanceledException) { }
+        try { await Task.WhenAll(_acceptTask, _reconnectTask, _discoveryTask, _mappingTask).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
         foreach (var connection in sockets)
             await connection.DisposeAsync().ConfigureAwait(false);
         await _portMapper.DisposeAsync().ConfigureAwait(false);

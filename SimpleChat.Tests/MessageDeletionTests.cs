@@ -16,8 +16,8 @@ public class MessageDeletionTests
         var ct = timeout.Token;
         try
         {
-            await using var a = new ChatAppService(aliceDb, enablePortMapping: false);
-            await using var b = new ChatAppService(bobDb, enablePortMapping: false);
+            await using var a = new ChatAppService(aliceDb, enablePortMapping: false, enableLanDiscovery: false);
+            await using var b = new ChatAppService(bobDb, enablePortMapping: false, enableLanDiscovery: false);
             b.IncomingConnection += (_, request) => request.Decision.TrySetResult(true);
             var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             a.PeerConnected += (_, _) => connected.TrySetResult();
@@ -35,11 +35,13 @@ public class MessageDeletionTests
             await File.WriteAllBytesAsync(source, new byte[180_000], ct); // multiple chunks
             await a.SendFileAsync(b.Identity.PeerId, source, ct);
             var sent = Assert.Single(a.History.GetForPeer(b.Identity.PeerId));
+            // SendFileAsync now accepts into the durable outbox. Test deletion
+            // of a delivered file, not cancellation of a still-queued one.
+            Assert.Equal(sent.Id, (await fileReceived.WaitAsync(ct)).Id);
             var removed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             b.MessageDeleted += (_, id) => removed.TrySetResult(id);
             await a.DeleteMessageAsync(sent.Id, b.Identity.PeerId, forPeer: true);
 
-            Assert.Equal(sent.Id, (await fileReceived.WaitAsync(ct)).Id);
             Assert.Equal(sent.Id, await removed.Task.WaitAsync(ct));
             Assert.Empty(a.History.GetForPeer(b.Identity.PeerId));
             Assert.Equal(image.Id, Assert.Single(b.History.GetForPeer(a.Identity.PeerId)).Id);

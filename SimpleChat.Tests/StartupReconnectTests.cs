@@ -280,7 +280,9 @@ public sealed class StartupReconnectTests
             Peers = new KnownPeerStore(_db);
             var identity = new LocalIdentityStore(_db).GetOrCreate();
             Id = identity.PeerId;
-            Manager = new ConnectionManager(Peers, identity, enablePortMapping: false);
+            // These verify the saved-TCP-endpoint fallback even on networks
+            // that block multicast. LAN discovery has separate integration tests.
+            Manager = new ConnectionManager(Peers, identity, enablePortMapping: false, enableLanDiscovery: false);
             Connects = Disconnects = Prompts = 0;
             Manager.IncomingConnection += (_, request) =>
             {

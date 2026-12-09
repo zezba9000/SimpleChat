@@ -29,9 +29,17 @@ public partial class ChatMessageViewModel : ViewModelBase
     public string? FileName => Message.FileName ?? Message.Body;
     public string? FilePath => Message.FilePath;
     public string Timestamp => Message.CreatedUtc.ToLocalTime().ToString("g");
-    public string DeleteActionLabel => $"Delete {(IsOutbound ? "sent" : "received")} message from {Timestamp}";
+    public bool IsPending => Message.IsPending;
+    public string DeleteActionLabel => $"Delete {(IsPending ? "queued" : IsOutbound ? "sent" : "received")} message from {Timestamp}";
     public bool IsLongText { get; }
     public Bitmap? Image { get; }
+
+    internal void MarkSent()
+    {
+        Message.IsPending = false;
+        OnPropertyChanged(nameof(IsPending));
+        OnPropertyChanged(nameof(DeleteActionLabel));
+    }
 
     private static Bitmap? TryLoadImage(ChatMessage message)
     {

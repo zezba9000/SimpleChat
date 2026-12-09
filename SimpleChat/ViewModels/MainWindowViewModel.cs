@@ -25,6 +25,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _app.IncomingConnection += OnIncomingConnection;
         _app.PeerConnected += OnPeerConnected;
         _app.PeerDisconnected += OnPeerDisconnected;
+        _app.Connections.PortMappingChanged += OnPortMappingChanged;
 
         if (Peers.Count > 0)
             SelectedPeer = Peers[0];
@@ -57,6 +58,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _app.IncomingConnection -= OnIncomingConnection;
             _app.PeerConnected -= OnPeerConnected;
             _app.PeerDisconnected -= OnPeerDisconnected;
+            _app.Connections.PortMappingChanged -= OnPortMappingChanged;
             if (CurrentPage is ChatSessionViewModel chat)
                 chat.Detach();
         };
@@ -78,6 +80,15 @@ public partial class MainWindowViewModel : ViewModelBase
             StatusText = $"Failed to start listener: {ex.Message}";
         }
     }
+
+    private void OnPortMappingChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_window is null)
+            return;
+        Settings.Refresh();
+        if (StatusText.StartsWith("Listening ", StringComparison.Ordinal) && _app.Connections.ExternalEndpoint is { } address)
+            StatusText = $"Listening at {address}";
+    });
 
     partial void OnSelectedPeerChanged(PeerListItemViewModel? value)
     {

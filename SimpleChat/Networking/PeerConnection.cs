@@ -20,17 +20,33 @@ public sealed class PeerConnection : IAsyncDisposable
     public PeerConnection(TcpClient client, bool isInbound)
     {
         _client = client;
+        // A powered-off peer or a DHCP change need not send FIN. Detect an
+        // idle half-open socket so it can't reject the real peer as a duplicate
+        // forever. Use the OS probes; no new application frames are required.
+        try
+        {
+            client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+            client.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+        }
+        catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException)
+        { /* older kernels may only support their default probe interval */ }
         _stream = client.GetStream();
         IsInbound = isInbound;
         RemoteEndPoint = client.Client.RemoteEndPoint as IPEndPoint;
+        LocalEndPoint = client.Client.LocalEndPoint as IPEndPoint;
     }
 
     public bool IsInbound { get; }
     public IPEndPoint? RemoteEndPoint { get; }
+    internal IPEndPoint? LocalEndPoint { get; }
     public string? RemotePeerId { get; private set; }
     public string? RemoteDisplayName { get; private set; }
     public bool IsAuthenticated { get; private set; }
     public bool IsConnected => _client.Connected;
+    internal bool SupportsReceipts { get; set; }
+    internal CancellationToken ClosedToken => _cts.Token;
     internal Task<bool> Authentication => _authentication.Task;
 
     public event EventHandler<ProtocolMessage>? MessageReceived;
@@ -83,6 +99,10 @@ public sealed class PeerConnection : IAsyncDisposable
     {
         await _sendQueue.Writer.WriteAsync(message, ct).ConfigureAwait(false);
     }
+
+    // The receive loop must keep reading while the send loop flushes receipts.
+    // If already closed, the sender retries the same message on the next session.
+    internal void TryQueueReceipt(string id) => _sendQueue.Writer.TryWrite(new MessageReceipt { MessageId = id });
 
     public async Task SendImmediateAsync(ProtocolMessage message, CancellationToken ct = default)
     {

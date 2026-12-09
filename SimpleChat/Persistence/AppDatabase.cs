@@ -14,8 +14,16 @@ public sealed class AppDatabase : IDisposable
             Directory.CreateDirectory(directory);
 
         _connection = new SqliteConnection($"Data Source={databasePath}");
-        _connection.Open();
-        InitializeSchema();
+        try
+        {
+            _connection.Open();
+            InitializeSchema();
+        }
+        catch
+        {
+            _connection.Dispose();
+            throw;
+        }
     }
 
     public static string DefaultDatabasePath =>
@@ -57,7 +65,21 @@ public sealed class AppDatabase : IDisposable
 
     private void InitializeSchema()
     {
+        using var transaction = _connection.BeginTransaction();
         using var cmd = _connection.CreateCommand();
+        cmd.Transaction = transaction;
+
+        // The original table used a globally unique id and a soft-delete flag.
+        // SQLite can't change a primary key in place. Keep the rename, copy,
+        // receipt backfill and removal atomic, including on an interrupted upgrade.
+        cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'deleted')";
+        var migrateHistory = (long)cmd.ExecuteScalar()! != 0;
+        if (migrateHistory)
+        {
+            cmd.CommandText = "ALTER TABLE messages RENAME TO legacy_messages";
+            cmd.ExecuteNonQuery();
+        }
+
         cmd.CommandText =
             """
             CREATE TABLE IF NOT EXISTS known_peers (
@@ -69,7 +91,8 @@ public sealed class AppDatabase : IDisposable
             );
 
             CREATE TABLE IF NOT EXISTS messages (
-                id TEXT PRIMARY KEY NOT NULL,
+                sequence INTEGER PRIMARY KEY,
+                id TEXT NOT NULL,
                 peer_id TEXT NOT NULL,
                 direction INTEGER NOT NULL,
                 type INTEGER NOT NULL,
@@ -77,8 +100,15 @@ public sealed class AppDatabase : IDisposable
                 file_path TEXT NULL,
                 file_name TEXT NULL,
                 created_utc TEXT NOT NULL,
-                deleted INTEGER NOT NULL DEFAULT 0
+                is_pending INTEGER NOT NULL DEFAULT 0 CHECK(is_pending = 0 OR (is_pending = 1 AND direction = 0)),
+                UNIQUE(peer_id, id)
             );
+
+            CREATE TABLE IF NOT EXISTS received_messages (
+                peer_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                PRIMARY KEY(peer_id, message_id)
+            ) WITHOUT ROWID;
 
             CREATE TABLE IF NOT EXISTS local_identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -90,10 +120,38 @@ public sealed class AppDatabase : IDisposable
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 port INTEGER NOT NULL
             );
-
-            CREATE INDEX IF NOT EXISTS ix_messages_peer ON messages(peer_id, created_utc);
             """;
         cmd.ExecuteNonQuery();
+
+        if (migrateHistory)
+        {
+            cmd.CommandText =
+                """
+                INSERT INTO received_messages (peer_id, message_id)
+                SELECT peer_id, id FROM legacy_messages WHERE direction = 1;
+
+                INSERT INTO messages (sequence, id, peer_id, direction, type, body, file_path, file_name, created_utc)
+                SELECT rowid, id, peer_id, direction, type, body, file_path, file_name, created_utc
+                FROM legacy_messages WHERE deleted = 0;
+
+                DROP TABLE legacy_messages;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        cmd.CommandText =
+            """
+            CREATE INDEX IF NOT EXISTS ix_messages_peer ON messages(peer_id, created_utc);
+            CREATE INDEX IF NOT EXISTS ix_messages_outbox ON messages(peer_id, sequence) WHERE is_pending = 1;
+
+            CREATE TRIGGER IF NOT EXISTS record_received_message
+            AFTER INSERT ON messages WHEN NEW.direction = 1
+            BEGIN
+                INSERT INTO received_messages (peer_id, message_id) VALUES (NEW.peer_id, NEW.id);
+            END;
+            """;
+        cmd.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     public void Dispose() => WithConnection(db => db.Dispose());

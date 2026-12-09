@@ -3,9 +3,16 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Input.Raw;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+
 using Microsoft.Data.Sqlite;
+
 using SimpleChat.Models;
 using SimpleChat.Services;
 using SimpleChat.ViewModels;
@@ -22,22 +29,18 @@ public sealed class HeadlessUiCollection { }
 public class OfflineChatTests
 {
     [Fact]
-    public async Task OfflineDraftAndLocalDeleteWorkWithKeyboardAndTouch()
-    {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(ChatWindowTests));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var directory = Directory.CreateTempSubdirectory("SimpleChatOffline-");
-        var db = Path.Combine(directory.FullName, "chat.db");
-        try
-        {
-            await session.Dispatch(async () =>
+    public Task OfflineDraftSurvivesStorageFailureAndQueuedMessagesCanBeCanceled() =>
+        RunHeadlessAsync(async (app, db, ct) =>
             {
-                await using var app = new ChatAppService(db);
                 var peer = new KnownPeer { PeerId = "p1", DisplayName = "Alice" };
+                app.Peers.Upsert(peer);
                 app.History.Insert(new ChatMessage
                 {
-                    Id = "m1", PeerId = peer.PeerId, Type = ChatMessageType.Text,
-                    Direction = MessageDirection.Inbound, Body = new string('a', 401),
+                    Id = "m1",
+                    PeerId = peer.PeerId,
+                    Type = ChatMessageType.Text,
+                    Direction = MessageDirection.Inbound,
+                    Body = new string('a', 401),
                     CreatedUtc = DateTimeOffset.UtcNow
                 });
                 var window = new Window { Width = 480, Height = 580 };
@@ -59,16 +62,27 @@ public class OfflineChatTests
                     var box = window.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn);
                     Assert.True(box.Focus());
                     window.KeyTextInput("draft");
-                    Stroke(window, PhysicalKey.NumPadEnter);
-                    Assert.Equal("draft", vm.ComposerText);
-                    Assert.False(ButtonNamed(window, "Send").IsEffectivelyEnabled);
-                    // A UI connection notification can lag behind the real connection.
-                    vm.SetConnected(true);
+                    Assert.True(ButtonNamed(window, "Send").IsEffectivelyEnabled);
+                    Assert.True(ButtonNamed(window, "Paste image").IsEffectivelyEnabled);
+                    Assert.True(ButtonNamed(window, "Attach file").IsEffectivelyEnabled);
+
+                    // Fail the durable write, not the socket. Until persistence
+                    // succeeds the user must be able to retry the same draft.
+                    using var storage = new SqliteConnection($"Data Source={db}");
+                    storage.Open();
+                    using var trigger = storage.CreateCommand();
+                    trigger.CommandText = """
+                        CREATE TRIGGER reject_test_message BEFORE INSERT ON messages
+                        BEGIN SELECT RAISE(ABORT, 'test storage failure'); END
+                        """;
+                    trigger.ExecuteNonQuery();
                     Stroke(window, PhysicalKey.Enter);
-                    Assert.False(vm.IsConnected);
+                    await vm.SendTextCommand.ExecutionTask!;
                     Assert.Equal("draft", vm.ComposerText);
                     Assert.True(vm.HasActionError);
                     Assert.Single(app.History.GetForPeer(peer.PeerId));
+                    trigger.CommandText = "DROP TRIGGER reject_test_message";
+                    trigger.ExecuteNonQuery();
 
                     var remove = ButtonNamed(window, "×");
                     Assert.StartsWith("Delete received message", AutomationProperties.GetName(remove));
@@ -96,7 +110,34 @@ public class OfflineChatTests
                     Assert.True(ButtonNamed(dialog, "Delete for me").Focus());
                     Stroke(dialog, PhysicalKey.Space);
                     while (vm.Messages.Count != 0)
-                        await Task.Delay(10, timeout.Token);
+                        await Task.Delay(10, ct);
+                    Assert.Empty(app.History.GetForPeer(peer.PeerId));
+
+                    Assert.True(box.Focus());
+                    Stroke(window, PhysicalKey.NumPadEnter);
+                    while (vm.Messages.Count == 0 || vm.ComposerText.Length != 0)
+                        await Task.Delay(10, ct);
+                    var queued = Assert.Single(vm.Messages);
+                    Assert.True(queued.IsPending);
+                    Assert.False(vm.HasActionError);
+
+                    // Navigating back to this conversation restores the badge
+                    // from history without relying on the original add event.
+                    var reopened = new ChatSessionViewModel(app, peer, () => window);
+                    try { Assert.True(Assert.Single(reopened.Messages).IsPending); }
+                    finally { reopened.Detach(); }
+
+                    Dispatcher.UIThread.RunJobs();
+                    var cancelQueued = ButtonNamed(window, "×");
+                    Assert.StartsWith("Delete queued message", AutomationProperties.GetName(cancelQueued));
+                    Assert.True(cancelQueued.Focus());
+                    Stroke(window, PhysicalKey.Space);
+                    dialog = Assert.Single(window.OwnedWindows);
+                    Assert.False(ButtonNamed(dialog, "Delete for everyone").IsEffectivelyEnabled);
+                    Assert.True(ButtonNamed(dialog, "Delete for me").Focus());
+                    Stroke(dialog, PhysicalKey.Space);
+                    while (vm.Messages.Count != 0)
+                        await Task.Delay(10, ct);
                     Assert.Empty(app.History.GetForPeer(peer.PeerId));
                 }
                 finally
@@ -104,6 +145,113 @@ public class OfflineChatTests
                     window.Close();
                     vm.Detach();
                 }
+            });
+
+    [Fact]
+    public Task ClipboardImageAndDroppedFileQueueOfflineAndClearLocally() =>
+        RunHeadlessAsync(async (app, db, ct) =>
+            {
+                var peer = new KnownPeer { PeerId = "media-peer", DisplayName = "Morgan" };
+                app.Peers.Upsert(peer);
+                var window = new Window { Width = 480, Height = 580 };
+                var vm = new ChatSessionViewModel(app, peer, () => window);
+                window.Content = new ChatView { DataContext = vm };
+                window.Show();
+                try
+                {
+                    using var frame = window.CaptureRenderedFrame();
+                    Assert.NotNull(frame);
+                    using var image = new WriteableBitmap(new PixelSize(2, 2), new Vector(96, 96),
+                        PixelFormat.Bgra8888, AlphaFormat.Premul);
+                    await window.Clipboard!.SetBitmapAsync(image);
+                    Assert.True(ButtonNamed(window, "Paste image").Focus());
+                    Stroke(window, PhysicalKey.Space);
+                    await vm.PasteImageCommand.ExecutionTask!;
+                    Assert.Null(vm.ActionError);
+                    Dispatcher.UIThread.RunJobs();
+                    var pasted = Assert.Single(vm.Messages);
+                    Assert.True(pasted.IsPending);
+                    Assert.NotNull(pasted.Image);
+
+                    var path = Path.Combine(Path.GetDirectoryName(db)!, "report.txt");
+                    await File.WriteAllTextAsync(path, "local attachment", ct);
+                    var file = await window.StorageProvider.TryGetFileFromPathAsync(path);
+                    Assert.NotNull(file);
+                    using var data = new DataTransfer();
+                    data.Add(DataTransferItem.CreateFile(file));
+                    var point = new Point(100, 150);
+                    window.DragDrop(point, RawDragEventType.DragEnter, data, DragDropEffects.Copy);
+                    window.DragDrop(point, RawDragEventType.DragOver, data, DragDropEffects.Copy);
+                    window.DragDrop(point, RawDragEventType.Drop, data, DragDropEffects.Copy);
+                    while (vm.Messages.Count != 2)
+                        await Task.Delay(10, ct);
+                    Assert.Contains(vm.Messages, m => m.IsPending && m.IsFile && m.FileName == "report.txt");
+
+                    vm.ComposerText = "Unsubmitted draft";
+                    Assert.True(ButtonNamed(window, "Clear history").Focus());
+                    Stroke(window, PhysicalKey.Space);
+                    Assert.Empty(vm.Messages);
+                    Assert.Empty(app.History.GetForPeer(peer.PeerId));
+                    Assert.Equal("Unsubmitted draft", vm.ComposerText);
+                    Assert.True(File.Exists(path));
+                }
+                finally
+                {
+                    window.Close();
+                    vm.Detach();
+                }
+            });
+
+    [Fact]
+    public Task HistoryRemainsAuthoritativeWhenNotificationsOverlapDeleteOrClear() =>
+        RunHeadlessAsync(async (app, _, _) =>
+            {
+                var alice = new KnownPeer { PeerId = "alice", DisplayName = "Alice" };
+                var bob = new KnownPeer { PeerId = "bob", DisplayName = "Bob" };
+                foreach (var peer in new[] { alice, bob })
+                {
+                    app.Peers.Upsert(peer);
+                    app.History.Insert(new ChatMessage
+                    {
+                        Id = "same-id",
+                        PeerId = peer.PeerId,
+                        Direction = MessageDirection.Inbound,
+                        Type = ChatMessageType.Text,
+                        Body = peer.DisplayName,
+                        CreatedUtc = DateTimeOffset.UtcNow
+                    });
+                }
+
+                var chat = new ChatSessionViewModel(app, alice, () => null);
+                try
+                {
+                    await app.DeleteMessageAsync("same-id", bob.PeerId, forPeer: false);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal("Alice", Assert.Single(chat.Messages).Text);
+
+                    // Clear after the write but before the posted add is processed.
+                    app.MessageAdded += (_, _) => Dispatcher.UIThread.Post(
+                        () => chat.ClearHistoryCommand.Execute(null), DispatcherPriority.Send);
+                    await app.SendTextAsync(alice.PeerId, "Cleared while UI notification is pending");
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Empty(app.History.GetForPeer(alice.PeerId));
+                    Assert.Empty(chat.Messages);
+                }
+                finally { chat.Detach(); }
+            });
+
+    private static async Task RunHeadlessAsync(Func<ChatAppService, string, CancellationToken, Task> test)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ChatWindowTests));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var directory = Directory.CreateTempSubdirectory("SimpleChatOffline-");
+        var db = Path.Combine(directory.FullName, "chat.db");
+        try
+        {
+            await session.Dispatch(async () =>
+            {
+                await using var app = new ChatAppService(db);
+                await test(app, db, timeout.Token);
                 return true;
             }, timeout.Token);
         }

@@ -15,6 +15,7 @@ using SimpleChat.ViewModels;
 
 namespace SimpleChat.Tests;
 
+[Collection(nameof(HeadlessUiCollection))]
 public class ChatWindowTests
 {
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
@@ -73,7 +74,7 @@ public class ChatWindowTests
                     Stroke(window, PhysicalKey.Enter);
                     var sent = Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
                     Assert.Equal("First line\nsecond line", sent.Text.ReplaceLineEndings("\n"));
-                    while (chat.Messages.Count != 1)
+                    while (chat.Messages.Count != 1 || chat.Messages[0].IsPending || chat.ComposerText.Length != 0)
                         await Task.Delay(10, ct);
                     Assert.Equal("", chat.ComposerText);
                     Dispatcher.UIThread.RunJobs();
@@ -110,7 +111,11 @@ public class ChatWindowTests
                     var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
                     Assert.False(buttons.Single(b => Equals(b.Content, "Delete for everyone")).IsEnabled);
                     Click(dialog, buttons.Single(b => Equals(b.Content, "Delete for me")));
+                    while (chat.Messages.Count != 0)
+                        await Task.Delay(10, ct);
                     Assert.Empty(app.History.GetForPeer(chat.PeerId));
+
+                    await AssertOfflineSubmitAndReconnectAsync(app, chat, window, composer, listener, ct);
                 }
                 finally
                 {
@@ -125,6 +130,47 @@ public class ChatWindowTests
             SqliteConnection.ClearPool(pool);
             dir.Delete(true);
         }
+    }
+
+    private static async Task AssertOfflineSubmitAndReconnectAsync(ChatAppService app, ChatSessionViewModel chat,
+        Window window, TextBox composer, TcpListener listener, CancellationToken ct)
+    {
+        Assert.False(chat.IsConnected);
+        Assert.True(composer.Focus());
+        window.KeyTextInput("Send when online");
+        Stroke(window, PhysicalKey.Enter);
+        while (chat.Messages.Count == 0 || chat.ComposerText.Length != 0)
+            await Task.Delay(10, ct);
+        var queued = Assert.Single(chat.Messages);
+        Assert.True(queued.IsPending);
+        Dispatcher.UIThread.RunJobs();
+        var badge = window.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Text == "Queued");
+        Assert.True(badge.IsEffectivelyVisible);
+        window.KeyTextInput("Not ready to send");
+
+        var connect = app.Connections.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, ct);
+        using var remote = await listener.AcceptTcpClientAsync(ct);
+        var stream = remote.GetStream();
+        var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
+        var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
+        await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
+        {
+            PeerId = chat.PeerId, DisplayName = chat.DisplayName, SupportsReceipts = true
+        }, cipher, ct);
+        await connect;
+        var sent = Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
+        Assert.Equal(queued.Id, sent.MessageId);
+        Assert.Equal("Send when online", sent.Text);
+        while (!chat.IsConnected)
+            await Task.Delay(10, ct);
+        Assert.True(queued.IsPending);
+        await MessageFramer.WriteFrameAsync(stream, new MessageReceipt { MessageId = sent.MessageId }, cipher, ct);
+        while (queued.IsPending)
+            await Task.Delay(10, ct);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(badge.IsEffectivelyVisible);
+        Assert.Equal("Not ready to send", chat.ComposerText);
+        Assert.False(Assert.Single(app.History.GetForPeer(chat.PeerId)).IsPending);
     }
 
     private static void Stroke(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)

@@ -23,4 +23,5 @@ public sealed class ChatMessage
     public string? FilePath { get; set; }
     public string? FileName { get; set; }
     public DateTimeOffset CreatedUtc { get; init; }
+    public bool IsPending { get; set; }
 }

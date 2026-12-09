@@ -5,51 +5,49 @@ namespace SimpleChat.Networking;
 
 public sealed class PortMapper : IAsyncDisposable
 {
-    private OpenedNATDevice? _device;
+    private sealed record MappingState(OpenedNATDevice? Device = null, string? Status = null, string? Error = null);
+    private volatile MappingState _state = new();
+    private readonly Func<int, CancellationToken, Task<OpenedNATDevice>> _open;
 
-    public string? ExternalEndpoint { get; private set; }
-    public string? StatusMessage { get; private set; }
-    public bool IsMapped { get; private set; }
-    public int? PublicPort => IsMapped ? _device?.PublicTcpPort : null;
-    public string? ErrorMessage { get; private set; }
+    public PortMapper() : this((port, ct) => NATUtils.OpenPortAsync(
+        openTCP: true, openUDP: false, port, lifetimeInSeconds: 3600, desc: "SimpleChat", token: ct)) { }
+
+    internal PortMapper(Func<int, CancellationToken, Task<OpenedNATDevice>> open) => _open = open;
+
+    public string? ExternalEndpoint => _state.Device is { } device ? $"{device.externalAddress}:{device.PublicTcpPort}" : null;
+    public string? StatusMessage => _state.Status;
+    public bool IsMapped => _state.Device is not null;
+    public int? PublicPort => _state.Device?.PublicTcpPort;
+    internal IPAddress? LocalAddress => _state.Device?.localAddress;
+    public string? ErrorMessage => _state.Error;
+
+    internal void SetListening(int port, bool mappingEnabled) => _state = new(Status: mappingEnabled
+        ? $"Listening on local port {port}. Checking router port mapping…"
+        : $"Listening on local port {port}.");
 
     public async Task TryMapAsync(int localPort, CancellationToken ct = default)
     {
         try
         {
-            _device = await NATUtils.OpenPortAsync(
-                openTCP: true,
-                openUDP: false,
-                port: localPort,
-                lifetimeInSeconds: 3600,
-                desc: "SimpleChat",
-                token: ct).ConfigureAwait(false);
-
-            var publicPort = _device.PublicTcpPort;
-            ExternalEndpoint = $"{_device.externalAddress}:{publicPort}";
-            IsMapped = true;
-            StatusMessage = "NAT port mapping active.";
-            ErrorMessage = null;
+            var device = await _open(localPort, ct).ConfigureAwait(false);
+            _state = new(device, "NAT port mapping active.");
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            IsMapped = false;
-            ExternalEndpoint = null;
-            ErrorMessage = ex.Message;
-            StatusMessage =
-                $"NAT mapping failed. Listening on local port {localPort}. " +
-                "Forward this port manually on your router if peers are outside your LAN.";
+            _state = new(Status: $"NAT mapping failed. Listening on local port {localPort}. " +
+                "Forward this port manually on your router if peers are outside your LAN.", Error: ex.Message);
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_device is null)
+        if (_state.Device is not { } device)
             return;
 
         try
         {
-            await NATUtils.ClosePortAsync(_device).ConfigureAwait(false);
+            await NATUtils.ClosePortAsync(device).ConfigureAwait(false);
         }
         catch
         {
@@ -57,8 +55,7 @@ public sealed class PortMapper : IAsyncDisposable
         }
         finally
         {
-            _device = null;
-            IsMapped = false;
+            _state = new();
         }
     }
 }

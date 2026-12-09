@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleChat.Models;
@@ -16,6 +17,7 @@ public partial class ChatSessionViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
     private readonly Func<Window?> _getWindow;
+    private bool _detached;
 
     public ChatSessionViewModel(ChatAppService app, KnownPeer peer, Func<Window?> getWindow)
     {
@@ -28,6 +30,7 @@ public partial class ChatSessionViewModel : ViewModelBase
         // Subscribe first: a peer may send immediately after reconnect. The
         // posted notification is deduplicated against this history snapshot.
         _app.MessageAdded += OnMessageAdded;
+        _app.MessageSent += OnMessageSent;
         _app.MessageDeleted += OnMessageDeleted;
         foreach (var message in _app.History.GetForPeer(peer.PeerId))
             Messages.Add(new ChatMessageViewModel(message));
@@ -46,7 +49,6 @@ public partial class ChatSessionViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ConnectionStatus))]
-    [NotifyCanExecuteChangedFor(nameof(SendTextCommand), nameof(PasteImageCommand), nameof(AttachFileCommand))]
     private bool _isConnected;
 
     public string ConnectionStatus => IsConnected ? "Connected" : "Offline";
@@ -66,29 +68,46 @@ public partial class ChatSessionViewModel : ViewModelBase
         if (message.PeerId != PeerId)
             return;
 
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Post(() =>
         {
-            if (Messages.Any(m => m.Id == message.Id))
+            if (_detached || Messages.Any(m => m.Id == message.Id))
                 return;
-            Messages.Add(new ChatMessageViewModel(message));
+
+            // A receipt, local cancellation or clear can commit before this
+            // callback runs. Never recreate the bubble from a stale event.
+            var stored = _app.History.GetMessage(message.Id, PeerId);
+            if (stored is not null)
+                Messages.Add(new ChatMessageViewModel(stored));
+        });
+    }
+
+    private void OnMessageSent(object? sender, (string PeerId, string MessageId) sent)
+    {
+        if (sent.PeerId != PeerId)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_detached && Messages.FirstOrDefault(m => m.Id == sent.MessageId) is { } existing)
+                existing.MarkSent();
         });
     }
 
     private void OnMessageDeleted(object? sender, string messageId)
     {
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Post(() =>
         {
-            var existing = Messages.FirstOrDefault(m => m.Id == messageId);
-            if (existing is not null)
+            // Legacy deletion notifications have no peer ID. Identical IDs in
+            // other conversations must not remove this peer's bubble.
+            if (!_detached && Messages.FirstOrDefault(m => m.Id == messageId) is { } existing
+                && _app.History.GetMessage(messageId, PeerId) is null)
                 Messages.Remove(existing);
         });
     }
 
-    private bool CanShare() => IsConnected;
-    private bool CanSendText() => CanShare() && !string.IsNullOrWhiteSpace(ComposerText);
+    private bool CanSendText() => !string.IsNullOrWhiteSpace(ComposerText);
 
-    // The peer may have left after the UI enabled an action, e.g. while
-    // the file picker or deletion dialog was open.
+    // The peer may have left while the deletion dialog was open.
     private bool EnsureConnected(string offlineMessage)
     {
         if (IsConnected && _app.Connections.GetConnection(PeerId)?.IsConnected == true)
@@ -103,7 +122,7 @@ public partial class ChatSessionViewModel : ViewModelBase
     private async Task SendTextAsync()
     {
         var draft = ComposerText;
-        if (string.IsNullOrWhiteSpace(draft) || !EnsureConnected("Reconnect to send this message."))
+        if (string.IsNullOrWhiteSpace(draft))
             return;
 
         ActionError = null;
@@ -115,15 +134,12 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            ActionError = $"Couldn't send the message: {ex.Message}";
+            ActionError = $"Couldn't queue the message: {ex.Message}";
         }
     }
 
     public async Task SendDroppedFileAsync(string path)
     {
-        if (!EnsureConnected("Reconnect to share a file."))
-            return;
-
         ActionError = null;
         try
         {
@@ -135,11 +151,11 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanShare))]
+    [RelayCommand]
     private async Task AttachFileAsync()
     {
         var window = _getWindow();
-        if (window is null || !EnsureConnected("Reconnect to share a file."))
+        if (window is null)
             return;
 
         ActionError = null;
@@ -163,11 +179,11 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanShare))]
+    [RelayCommand]
     private async Task PasteImageAsync()
     {
         var window = _getWindow();
-        if (window?.Clipboard is null || !EnsureConnected("Reconnect to share an image."))
+        if (window?.Clipboard is null)
             return;
 
         ActionError = null;
@@ -182,8 +198,7 @@ public partial class ChatSessionViewModel : ViewModelBase
 
             await using var ms = new MemoryStream();
             image.Save(ms, PngBitmapEncoderOptions.Default);
-            if (EnsureConnected("Reconnect to share an image."))
-                await _app.SendImageAsync(PeerId, ms.ToArray(), "image/png");
+            await _app.SendImageAsync(PeerId, ms.ToArray(), "image/png");
         }
         catch (Exception ex)
         {
@@ -231,7 +246,9 @@ public partial class ChatSessionViewModel : ViewModelBase
 
     public void Detach()
     {
+        _detached = true;
         _app.MessageAdded -= OnMessageAdded;
+        _app.MessageSent -= OnMessageSent;
         _app.MessageDeleted -= OnMessageDeleted;
     }
 }

@@ -56,7 +56,7 @@ public partial class ChatView : UserControl
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        e.DragEffects = DataContext is ChatSessionViewModel { IsConnected: true } && e.DataTransfer.Contains(DataFormat.File)
+        e.DragEffects = DataContext is ChatSessionViewModel && e.DataTransfer.Contains(DataFormat.File)
             ? DragDropEffects.Copy
             : DragDropEffects.None;
     }

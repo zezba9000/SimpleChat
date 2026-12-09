@@ -13,6 +13,7 @@ namespace SimpleChat.Models;
 [JsonDerivedType(typeof(FileChunkMessage), "FileChunk")]
 [JsonDerivedType(typeof(FileEndMessage), "FileEnd")]
 [JsonDerivedType(typeof(DeleteMessage), "DeleteMessage")]
+[JsonDerivedType(typeof(MessageReceipt), "Receipt")]
 [JsonDerivedType(typeof(PingMessage), "Ping")]
 [JsonDerivedType(typeof(PongMessage), "Pong")]
 public abstract class ProtocolMessage
@@ -29,6 +30,7 @@ public sealed class AuthHelloMessage : ProtocolMessage
     public int? ListenPort { get; init; }
     public int? PublicPort { get; init; }
     public string? ExpectedPeerId { get; init; }
+    public bool SupportsReceipts { get; init; }
 
     public int? ReconnectPortFor(IPAddress observedAddress)
     {
@@ -51,6 +53,7 @@ public sealed class AuthAcceptMessage : ProtocolMessage
 {
     public required string PeerId { get; init; }
     public required string DisplayName { get; init; }
+    public bool SupportsReceipts { get; init; }
 }
 
 public sealed class AuthDenyMessage : ProtocolMessage
@@ -94,6 +97,11 @@ public sealed class FileEndMessage : ProtocolMessage
 }
 
 public sealed class DeleteMessage : ProtocolMessage
+{
+    public required string MessageId { get; init; }
+}
+
+public sealed class MessageReceipt : ProtocolMessage
 {
     public required string MessageId { get; init; }
 }
