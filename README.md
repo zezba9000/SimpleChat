@@ -24,6 +24,8 @@ NAT port mapping (UPnP / NAT-PMP) is handled via the bundled `NATUtils` / Open.N
 
 ## Build & run
 
+Check out [SimpleUpdate](https://github.com/zezba9000/SimpleUpdate) beside this repository, so `../SimpleUpdate/SimpleUpdate/SimpleUpdate.csproj` exists. The app references the updater core and links its Avalonia update button. From the SimpleChat repository root:
+
 ```bash
 dotnet restore
 dotnet build
@@ -47,6 +49,14 @@ From the repository root, use the .NET SDK to build a self-contained Release fol
 On Linux or macOS, `sh publish.sh` defaults to both architectures for the current OS. Pass a single target such as `sh publish.sh osx-arm64`, or use `sh publish.sh all` for all four Unix targets.
 
 Distribute the **entire** `artifacts/publish/<target>/` folder. The recipient does not need .NET installed. Launch `SimpleChat.exe` on Windows or `./SimpleChat` from the folder on Linux/macOS (`chmod +x SimpleChat` if the transfer dropped its executable permission). The macOS output is a command-line-launchable desktop app, not a signed `.app` bundle.
+
+To publish an updatable GitHub release, install Python 3 and sign in to the GitHub CLI (`gh`). From the repository root run `.\publish_to_github.bat 1.2.3` on Windows or `sh ./publish_to_github.sh 1.2.3` on macOS/Linux. For local archives without a GitHub login or upload, append `--package-only`, for example `sh ./publish_to_github.sh 1.2.3 --package-only`. Both forms set the version metadata in your checkout.
+
+## Updating SimpleChat
+
+Extract the release archive for your OS and architecture into its own writable folder and keep the files together. A source build or raw publish folder can check for updates, but installing requires the `simpleupdate.files.json` manifest from a release package. SimpleChat quietly checks its GitHub releases on startup. If a newer build is available, **Check for updates** in the sidebar changes to **Update available…**. Click the button at any time for a result, including when you’re offline.
+
+Nothing is installed unless you choose **Install and restart**. Finish file transfers and calls, stop screen shares, and save unsent drafts first: restarting closes active chats and sessions. Choose **Not now** to keep chatting. After you confirm, the updater downloads the release and relaunches SimpleChat; leave it running during the handoff.
 
 ## Quick start
 

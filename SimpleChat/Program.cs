@@ -11,6 +11,7 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (SimpleUpdate.AppUpdater.RunHelper(args)) return;
         var builder = BuildAvaloniaApp();
         try
         {

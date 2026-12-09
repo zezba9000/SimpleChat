@@ -54,8 +54,10 @@
           <TextBlock IsVisible="{Binding NoPeers}" Margin="4,6" Opacity="0.75" TextWrapping="Wrap"
                      IsHitTestVisible="False" Text="Connect with a peer to start your first chat." />
         </Grid>
-        <Button Grid.Row="4" Content="Settings" HorizontalAlignment="Stretch"
-                Margin="0,12,0,0" Command="{Binding ShowSettingsCommand}" />
+        <StackPanel Grid.Row="4" Spacing="6" Margin="0,12,0,0">
+          <Button x:Name="Updates" Content="Check for updates" HorizontalAlignment="Stretch" />
+          <Button Content="Settings" HorizontalAlignment="Stretch" Command="{Binding ShowSettingsCommand}" />
+        </StackPanel>
       </Grid>
     </Border>
     <ContentControl Grid.Column="1" Content="{Binding CurrentPage}" HorizontalContentAlignment="Stretch"
