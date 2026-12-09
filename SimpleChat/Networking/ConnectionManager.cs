@@ -31,6 +31,7 @@ public sealed class ConnectionManager : IAsyncDisposable
     private readonly PortMapper _portMapper;
     private readonly LanDiscovery? _discovery;
     private readonly bool _enablePortMapping;
+    private readonly int _liveMediaVersion;
     private readonly CancellationTokenSource _shutdown = new();
     private CancellationTokenRegistration _startupCancellation;
     private TcpListener? _listener;
@@ -47,13 +48,15 @@ public sealed class ConnectionManager : IAsyncDisposable
         bool enableLanDiscovery = true)
         : this(peers, identity, enablePortMapping ? new PortMapper() : null, enableLanDiscovery ? new LanDiscovery() : null) { }
 
-    internal ConnectionManager(KnownPeerStore peers, LocalIdentity identity, PortMapper? portMapper, LanDiscovery? discovery)
+    internal ConnectionManager(KnownPeerStore peers, LocalIdentity identity, PortMapper? portMapper, LanDiscovery? discovery,
+        bool? enableLiveMedia = null)
     {
         _peers = peers;
         _identity = identity;
         _enablePortMapping = portMapper is not null;
         _portMapper = portMapper ?? new PortMapper();
         _discovery = discovery;
+        _liveMediaVersion = (enableLiveMedia ?? OperatingSystem.IsWindows()) ? 1 : 0;
     }
 
     public PortMapper PortMapper => _portMapper;
@@ -235,6 +238,7 @@ public sealed class ConnectionManager : IAsyncDisposable
             SupportsDeleteReceipts = true,
             SupportsHistorySync = true,
             SupportsDirectFiles = true,
+            LiveMediaVersion = _liveMediaVersion,
             ListenPort = _localPort > 0 ? _localPort : null,
             PublicPort = _portMapper.PublicPort,
             ExpectedPeerId = expectedId
@@ -262,6 +266,7 @@ public sealed class ConnectionManager : IAsyncDisposable
         connection.SupportsDeleteReceipts = accept.SupportsDeleteReceipts;
         connection.SupportsHistorySync = accept.SupportsHistorySync;
         connection.SupportsDirectFiles = accept.SupportsDirectFiles;
+        connection.SupportsLiveMedia = _liveMediaVersion == 1 && accept.LiveMediaVersion == 1;
         return Activate(connection, accept.PeerId, accept.DisplayName, connection.RemoteEndPoint?.Port,
             LocalLinkAddress(connection), generation);
     }
@@ -344,12 +349,14 @@ public sealed class ConnectionManager : IAsyncDisposable
                 SupportsDeleteReceipts = true,
                 SupportsHistorySync = true,
                 SupportsDirectFiles = true,
+                LiveMediaVersion = _liveMediaVersion == 1 && hello.LiveMediaVersion == 1 ? 1 : 0,
                 DisplayName = _identity.DisplayName
             }, ct).ConfigureAwait(false);
             connection.SupportsReceipts = hello.SupportsReceipts;
             connection.SupportsDeleteReceipts = hello.SupportsDeleteReceipts;
             connection.SupportsHistorySync = hello.SupportsHistorySync;
             connection.SupportsDirectFiles = hello.SupportsDirectFiles;
+            connection.SupportsLiveMedia = _liveMediaVersion == 1 && hello.LiveMediaVersion == 1;
             return Activate(connection, hello.PeerId, hello.DisplayName, port, local, generation);
         }
         finally

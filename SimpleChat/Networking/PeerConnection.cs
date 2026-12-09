@@ -51,6 +51,7 @@ public sealed class PeerConnection : IAsyncDisposable
     internal bool SupportsDeleteReceipts { get; set; }
     internal bool SupportsHistorySync { get; set; }
     public bool SupportsDirectFiles { get; internal set; }
+    public bool SupportsLiveMedia { get; internal set; }
     internal CancellationToken ClosedToken => _cts.Token;
     internal Task<bool> Authentication => _authentication.Task;
 
@@ -133,6 +134,8 @@ public sealed class PeerConnection : IAsyncDisposable
     {
         if (message is DirectFileMessage && (!IsAuthenticated || !SupportsDirectFiles))
             throw new InvalidOperationException("The peer has not negotiated direct file transfers.");
+        if (message is LiveMessage && (!IsAuthenticated || !SupportsLiveMedia))
+            throw new InvalidOperationException("The peer has not negotiated live media.");
     }
 
     // The receive loop must keep reading while the send loop flushes receipts.
@@ -187,6 +190,7 @@ public sealed class PeerConnection : IAsyncDisposable
             {
                 case null or AuthHelloMessage or AuthAcceptMessage or AuthDenyMessage:
                 case DirectFileMessage when !SupportsDirectFiles:
+                case LiveMessage when !SupportsLiveMedia:
                     return;
                 case PingMessage ping:
                     await SendAsync(new PongMessage { TimestampUtcTicks = ping.TimestampUtcTicks }).ConfigureAwait(false);

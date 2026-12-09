@@ -21,6 +21,7 @@ There is no central server. Users share their external IP:Port out-of-band and c
   - Markdown rendering with syntax highlighting for common languages (C, C#, etc.)
   - Images pasted from the clipboard
   - Sharing of single files (drag-drop or file picker)
+  - On Windows: independent screen sharing and two-way voice calls. Remote mouse/keyboard control requires a separate grant from the person sharing.
 - Message history is stored locally only in SQLite. Users can:
   - Delete individual messages (for themselves or for the peer)
   - Clear all history (fully removes the data)
@@ -79,7 +80,7 @@ Keep clear separation:
 - Handle NAT mapping failures gracefully (show clear error, fall back to manual port instructions if needed).
 - All network operations must be asynchronous and not block the UI thread.
 - Persist known peers and messages in a user-scoped location so the data survives updates.
-- Cross-platform testing is required; avoid Windows-only APIs.
+- Keep chat cross-platform. Isolate Windows screen, input, and audio APIs behind live media device interfaces so other platforms can be added later.
 - Markdown rendering: use an Avalonia-compatible Markdown control or a lightweight renderer that supports common code languages (C, C#, etc.). Long messages should collapse by default with an expand control.
 - Encryption: keep it basic (AES-256-CBC or similar with a key generated once per connection or derived simply). No certificates, no TLS handshake complexity.
 - Ports: choose a high port in the dynamic/private range (49152–65535) or let the OS assign an available port, then map it with NATUtils. Prefer automatic selection that avoids common service ports.
@@ -89,7 +90,7 @@ Keep clear separation:
 - Group chats or multi-party rooms
 - Central discovery or signaling server
 - Strong end-to-end encryption with certificates or complex key exchange
-- Voice / video
+- Webcam video
 
 ## Build & Run
 

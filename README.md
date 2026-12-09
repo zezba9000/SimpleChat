@@ -12,6 +12,7 @@ NAT port mapping (UPnP / NAT-PMP) is handled via the bundled `NATUtils` / Open.N
 - Accept / Deny prompt for unknown peers; known peers reconnect automatically
 - Offline outbox for text, images, and files; queued items survive restarting the app
 - Chat: text (Markdown + syntax highlighting), collapsible long messages, clipboard image paste, file share (picker or drag-and-drop)
+- Windows-to-Windows screen sharing, optional remote mouse and keyboard control, and independent two-way voice calls
 - Local SQLite history with delete (for me / for peer) and clear history
 - Basic AES-256-CBC encryption of chat payloads after the auth handshake
 
@@ -87,6 +88,18 @@ You can send to a known peer while the chat is offline. Submitted messages show 
 
 **Send File** is different: no file contents are sent before acceptance and destination selection. Neither chat stores the file or a message about it; only the original and the recipient’s chosen copy remain after a successful transfer. A disconnect stops the transfer without queuing a retry. To try again, make a new offer.
 
+### Screen sharing, control and voice (Windows)
+
+Connect two Windows peers running a version with live media support. Open **Live…** in the conversation:
+
+- **Share my screen** offers a live view of your primary monitor. The other person can accept or decline. Sharing starts view-only and does not turn on either microphone.
+- For keyboard and mouse control, the viewer chooses **Request control**. The person sharing must grant this separately and can revoke it while continuing to share. Once allowed, click inside the image to control it; **Esc** releases control. Input is limited to the normal Windows desktop; secure prompts and elevated apps are not supported.
+- **Start voice call** invites the other person to a two-way call using the default Windows communications microphone and playback device. It works without a screen share. If you use both, you can hang up or stop sharing without ending the other session. A headset helps avoid speaker echo.
+
+The activity bar stays visible when you switch chats or open Settings. Use it to stop sharing, revoke control, return to the viewer, or end a call.
+
+Live sessions use the existing peer connection; no extra port, relay, or account is required. Audio, screen frames, and input are not saved to chat history or the offline outbox. Disconnecting ends the sessions and discards control permission. Chat and file transfers remain available with older clients and on Linux and macOS.
+
 ## Data & privacy
 
 Local data lives under the user application data folder:
@@ -132,12 +145,14 @@ Messages are length-prefixed JSON frames over TCP (4-byte big-endian length + pa
 
 Two updated peers confirm messages and shared deletions after committing them locally. Duplicate deliveries and deletions are safe to retry. History inventory, message receipts, and delete receipts are negotiated during the handshake. For peers without delete receipts, the app sends the compatible delete command once per connection and retains it until it can be confirmed.
 
+Live media v1 is negotiated during the handshake. Each call or share gets a new session ID; each control grant is scoped to the current share. Voice packets are 20 ms of mono 16 kHz PCM. The screen stream uses JPEG frames up to 1280 × 720, intended for desktop assistance rather than full-motion video. Large chat transfers can add latency because they use the same TCP connection.
+
 ## Non-goals
 
 - Group / multi-party chats
 - Central discovery or signaling server
 - Certificate-based or TLS-grade E2E encryption
-- Voice / video
+- Webcam video calls
 
 ## License
 

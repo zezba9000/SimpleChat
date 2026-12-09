@@ -24,11 +24,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public MainWindowViewModel(ChatAppService app) : this(app, NativeNotificationPlayer.PlayAsync) { }
 
-    internal MainWindowViewModel(ChatAppService app, Func<NotificationCue, CancellationToken, Task> playSound)
+    internal MainWindowViewModel(ChatAppService app, Func<NotificationCue, CancellationToken, Task> playSound,
+        ILiveMediaActions? media = null)
     {
         _app = app;
         _sounds = new NotificationSounds(playSound, _windowLifetime.Token);
         Settings = new SettingsViewModel(app);
+        Live = new LiveMediaPanelViewModel(media ?? new LiveMediaActions(app.LiveMedia), () => _window,
+            id => Peers.FirstOrDefault(p => p.Peer.PeerId == id)?.DisplayName ?? id, message => StatusText = message);
 
         foreach (var peer in _app.Peers.GetAll())
             Peers.Add(new PeerListItemViewModel(peer));
@@ -45,6 +48,7 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     public SettingsViewModel Settings { get; }
+    public LiveMediaPanelViewModel Live { get; }
     public ObservableCollection<PeerListItemViewModel> Peers { get; } = new();
     public bool NoPeers => Peers.Count == 0;
 
@@ -69,12 +73,26 @@ public partial class MainWindowViewModel : ViewModelBase
     public void AttachWindow(Window window)
     {
         _window = window;
+        var lifetime = _windowLifetime.Token;
+        _app.LiveMedia.ConfirmAsync = (invite, ct) => Live.ConfirmAsync(invite, ct, lifetime);
+        _app.LiveMedia.Changed += Live.Changed;
+        _app.LiveMedia.ScreenFrame += Live.ScreenFrame;
+        _app.LiveMedia.Notice += Live.Notice;
+        window.Opened += (_, _) =>
+        {
+            foreach (var peer in Peers) Live.Refresh(peer.Peer.PeerId);
+        };
         _app.ChooseDirectFileDestinationAsync = ChooseDirectFileDestinationAsync;
         _app.DirectFileReceiveFinished += OnDirectFileReceiveFinished;
         _app.MessageAdded += OnMessageAdded;
         window.Closed += (_, _) =>
         {
             _window = null;
+            _app.LiveMedia.ConfirmAsync = null;
+            _app.LiveMedia.Changed -= Live.Changed;
+            _app.LiveMedia.ScreenFrame -= Live.ScreenFrame;
+            _app.LiveMedia.Notice -= Live.Notice;
+            Live.Close();
             _app.ChooseDirectFileDestinationAsync = null;
             _app.DirectFileReceiveFinished -= OnDirectFileReceiveFinished;
             _app.MessageAdded -= OnMessageAdded;
@@ -117,6 +135,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnSelectedPeerChanged(PeerListItemViewModel? value)
     {
+        Live.Select(value?.Peer.PeerId);
         if (value is null)
             return;
 
@@ -326,6 +345,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 item.Peer.DisplayName = item.DisplayName = name;
 
             item.IsOnline = _app.Connections.GetConnection(connection.RemotePeerId)?.IsConnected == true;
+            Live.Refresh(connection.RemotePeerId);
             if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == connection.RemotePeerId)
             {
                 chat.DisplayName = item.DisplayName;
@@ -347,6 +367,7 @@ public partial class MainWindowViewModel : ViewModelBase
             var item = Peers.FirstOrDefault(p => p.Peer.PeerId == id);
             if (item is null) return;
             item.IsOnline = false;
+            Live.Refresh(id);
             if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == id)
                 chat.SetConnected(false);
 

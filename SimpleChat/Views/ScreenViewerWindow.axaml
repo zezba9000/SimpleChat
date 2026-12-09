@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SimpleChat.Views.ScreenViewerWindow"
+        Title="Shared screen" Icon="/Assets/icon.ico" Width="960" Height="600"
+        MinWidth="400" MinHeight="240" CanResize="True" CanMaximize="True"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*">
+    <Grid ColumnDefinitions="*,Auto" Margin="12,8" ColumnSpacing="8">
+      <TextBlock x:Name="ControlStatus" TextWrapping="Wrap" VerticalAlignment="Center"
+                 AutomationProperties.LiveSetting="Polite" />
+      <Button x:Name="ControlAction" Grid.Column="1" Content="Request control" Click="OnControlAction" />
+    </Grid>
+    <Border Grid.Row="1" x:Name="Surface" Background="Black" Focusable="True"
+            AutomationProperties.Name="Shared screen. Click the image to send input when control is allowed.">
+      <Grid IsHitTestVisible="False">
+        <Image x:Name="ScreenImage" Stretch="Uniform" />
+        <TextBlock x:Name="Placeholder" Text="Waiting for the shared screen…" Foreground="White"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

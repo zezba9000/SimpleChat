@@ -68,6 +68,22 @@
     <Border Grid.Row="1" Grid.ColumnSpan="2" Padding="16,6"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
       <StackPanel>
+        <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      IsVisible="{Binding !!Live.Activities.Count}">
+          <ItemsControl ItemsSource="{Binding Live.Activities}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LiveActivityViewModel">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
+                  <TextBlock Text="{Binding Status}" FontWeight="SemiBold" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}" AutomationProperties.LiveSetting="Polite" />
+                  <Button Grid.Column="1" Content="View screen" IsVisible="{Binding CanView}" Command="{Binding ViewCommand}" />
+                  <Button Grid.Column="2" Content="Revoke control" IsVisible="{Binding CanRevoke}" Command="{Binding RevokeCommand}" />
+                  <Button Grid.Column="3" Content="{Binding StopLabel}" Command="{Binding StopCommand}" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
         <TextBlock Text="{Binding DirectFileStatus}" IsVisible="{Binding HasDirectFileStatus}" TextTrimming="CharacterEllipsis"
                    ToolTip.Tip="{Binding DirectFileStatus}" AutomationProperties.LiveSetting="Polite" />
         <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />

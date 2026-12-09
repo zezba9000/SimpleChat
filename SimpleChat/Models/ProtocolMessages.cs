@@ -19,6 +19,10 @@ namespace SimpleChat.Models;
 [JsonDerivedType(typeof(DirectFileEndMessage), "DirectFileEnd")]
 [JsonDerivedType(typeof(DirectFileCancelMessage), "DirectFileCancel")]
 [JsonDerivedType(typeof(DirectFileResultMessage), "DirectFileResult")]
+[JsonDerivedType(typeof(LiveSignalMessage), "LiveSignal")]
+[JsonDerivedType(typeof(ScreenDataMessage), "LiveScreen")]
+[JsonDerivedType(typeof(VoiceDataMessage), "LiveVoice")]
+[JsonDerivedType(typeof(RemoteInputMessage), "LiveInput")]
 [JsonDerivedType(typeof(DeleteMessage), "DeleteMessage")]
 [JsonDerivedType(typeof(DeleteReceiptMessage), "DeleteReceipt")]
 [JsonDerivedType(typeof(HistoryOffer), "HistoryOffer")]
@@ -44,6 +48,7 @@ public sealed class AuthHelloMessage : ProtocolMessage
     public bool SupportsDeleteReceipts { get; init; }
     public bool SupportsHistorySync { get; init; }
     public bool SupportsDirectFiles { get; init; }
+    public int LiveMediaVersion { get; init; }
 
     public int? ReconnectPortFor(IPAddress observedAddress)
     {
@@ -70,6 +75,7 @@ public sealed class AuthAcceptMessage : ProtocolMessage
     public bool SupportsDeleteReceipts { get; init; }
     public bool SupportsHistorySync { get; init; }
     public bool SupportsDirectFiles { get; init; }
+    public int LiveMediaVersion { get; init; }
 }
 
 public sealed class AuthDenyMessage : ProtocolMessage

@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SimpleChat.Views.LiveInviteDialog"
+        Title="Live invitation" Width="420" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold"
+               TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
+    <TextBlock x:Name="Detail" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="Decline" Content="Decline" IsCancel="True" IsDefault="True" Click="OnDecline" />
+      <Button x:Name="Accept" Content="Accept" Click="OnAccept" />
+    </StackPanel>
+  </StackPanel>
+</Window>

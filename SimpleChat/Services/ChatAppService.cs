@@ -18,13 +18,18 @@ public sealed class ChatAppService : IAsyncDisposable
     private readonly string _filesDirectory;
 
     public ChatAppService(string? databasePath = null, bool enablePortMapping = true, bool enableLanDiscovery = true)
+        : this(databasePath, enablePortMapping, enableLanDiscovery, new DesktopLiveMediaDevices()) { }
+
+    internal ChatAppService(string? databasePath, bool enablePortMapping, bool enableLanDiscovery, ILiveMediaDevices devices)
     {
         var dbPath = databasePath ?? AppDatabase.DefaultDatabasePath;
         _db = new AppDatabase(dbPath);
         Peers = new KnownPeerStore(_db);
         History = new MessageHistory(_db);
         Identity = new LocalIdentityStore(_db).GetOrCreate();
-        Connections = new ConnectionManager(Peers, Identity, enablePortMapping, enableLanDiscovery);
+        Connections = new ConnectionManager(Peers, Identity, enablePortMapping ? new PortMapper() : null,
+            enableLanDiscovery ? new LanDiscovery() : null, devices.IsSupported);
+        LiveMedia = new LiveMediaService(devices);
 
         var dataDir = Path.GetDirectoryName(Path.GetFullPath(dbPath))!;
         _filesDirectory = Path.Combine(dataDir, "files");
@@ -38,6 +43,8 @@ public sealed class ChatAppService : IAsyncDisposable
         Connections.IncomingConnection += (s, e) => IncomingConnection?.Invoke(this, e);
         Connections.PeerConnected += (_, connection) =>
         {
+            if (connection.SupportsLiveMedia)
+                LiveMedia.Attach(connection);
             if (connection.SupportsDirectFiles)
                 _direct[connection] = new DirectFileTransfers(connection, (offer, ct) =>
                     ChooseDirectFileDestinationAsync?.Invoke(offer, ct) ?? Task.FromResult<DirectFileDestination?>(null),
@@ -50,6 +57,8 @@ public sealed class ChatAppService : IAsyncDisposable
         };
         Connections.PeerDisconnected += (_, connection) =>
         {
+            if (connection.SupportsLiveMedia)
+                LiveMedia.Detach(connection);
             foreach (var key in _incomingFiles.Keys.Where(k => k.Item1 == connection))
                 if (_incomingFiles.TryRemove(key, out var transfer))
                     transfer.Dispose();
@@ -64,6 +73,7 @@ public sealed class ChatAppService : IAsyncDisposable
     public KnownPeerStore Peers { get; }
     public MessageHistory History { get; }
     public ConnectionManager Connections { get; }
+    public LiveMediaService LiveMedia { get; }
 
     public event EventHandler<IncomingConnectionRequest>? IncomingConnection;
     public event EventHandler<PeerConnection>? PeerConnected;
@@ -328,6 +338,11 @@ public sealed class ChatAppService : IAsyncDisposable
         if (peerId is null)
             return;
 
+        if (message is LiveMessage live)
+        {
+            LiveMedia.Receive(connection, live);
+            return;
+        }
         if (_direct.TryGetValue(connection, out var direct) && direct.Handle(message))
             return;
         switch (message)
@@ -465,6 +480,7 @@ public sealed class ChatAppService : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Connections.DisposeAsync().ConfigureAwait(false);
+        await LiveMedia.ShutdownAsync().ConfigureAwait(false);
         await Task.WhenAll(_direct.Values.Select(s => s.StopAsync())).ConfigureAwait(false);
         await Task.WhenAll(_deliveries.Values.Select(s => s.Completion)).ConfigureAwait(false);
         lock (_queueGate)
