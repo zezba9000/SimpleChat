@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using Avalonia;
@@ -185,6 +186,70 @@ public class DirectFileUiTests
         });
 
     [Fact]
+    public async Task NotificationsOnlyForNewInboundItemsAndFilePromptSurvivesUnavailableAudio()
+    {
+        var played = new ConcurrentQueue<NotificationCue>();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task PlayAsync(NotificationCue cue, CancellationToken ct)
+        {
+            played.Enqueue(cue);
+            if (cue == NotificationCue.FileRequest)
+            {
+                await release.Task.WaitAsync(ct);
+                throw new IOException("No audio device");
+            }
+        }
+        await InWindow(async (app, shell, window, _, ct) =>
+        {
+            var peer = Assert.Single(shell.Peers);
+            var remote = await ConnectAsync(app, peer.Peer.PeerId, true, ct, receipts: true);
+            using var client = remote.Client;
+            var stream = client.GetStream();
+            Task Write(ProtocolMessage frame) => MessageFramer.WriteFrameAsync(stream, frame, remote.Cipher, ct);
+            async Task Ack(string id) => Assert.Equal(id,
+                Assert.IsType<MessageReceipt>(await MessageFramer.ReadFrameAsync(stream, remote.Cipher, ct)).MessageId);
+            await Until(() => peer.IsOnline, ct);
+            shell.ShowSettingsCommand.Execute(null);
+
+            await app.SendTextAsync(peer.Peer.PeerId, "from me");
+            var outbound = Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(stream, remote.Cipher, ct));
+            await Write(new MessageReceipt { MessageId = outbound.MessageId });
+            await Until(() => app.History.GetMessage(outbound.MessageId, peer.Peer.PeerId) is { IsPending: false }, ct);
+            Assert.Empty(played);
+
+            var text = new TextMessage { MessageId = "text", Text = "hello" };
+            var image = new ImageMessage { MessageId = "image", MimeType = "image/png", DataBase64 = "AQ==" };
+            for (var i = 0; i < 2; i++)
+            {
+                await Write(text);
+                await Ack("text");
+                await Write(image);
+                await Ack("image");
+                var transfer = $"transfer-{i}";
+                await Write(new FileStartMessage { TransferId = transfer, MessageId = "file", FileName = "a.bin", FileSize = 1 });
+                await Write(new FileChunkMessage { TransferId = transfer, Sequence = 0, DataBase64 = "AQ==" });
+                await Write(new FileEndMessage { TransferId = transfer });
+                await Ack("file");
+            }
+            await Until(() => played.Count >= 3, ct);
+            shell.SelectedPeer = peer; // Reload the four history rows, without replaying their sounds.
+            Assert.Equal(4, Assert.IsType<ChatSessionViewModel>(shell.CurrentPage).Messages.Count);
+
+            await Write(new DirectFileOfferMessage { TransferId = 1, FileName = "one-time.txt", FileSize = 0 });
+            await Until(() => window.OwnedWindows.Count == 1 && played.Contains(NotificationCue.FileRequest), ct);
+            Click(Assert.IsType<DirectFileOfferDialog>(Assert.Single(window.OwnedWindows)), "Deny");
+            Assert.False(Assert.IsType<DirectFileResultMessage>(await MessageFramer.ReadFrameAsync(stream, remote.Cipher, ct)).Committed);
+            // The prompt and its reply were usable before audio even finished initializing.
+            release.SetResult();
+            await Write(new TextMessage { MessageId = "last", Text = "still online" });
+            await Ack("last");
+            await Until(() => played.Count >= 5, ct);
+            Assert.Equal(new[] { NotificationCue.Message, NotificationCue.Message, NotificationCue.Message,
+                NotificationCue.FileRequest, NotificationCue.Message }, played);
+        }, PlayAsync);
+    }
+
+    [Fact]
     public Task AcceptAndChooseDestinationSavesOnlyAfterCompleteTransfer() =>
         InWindow(async (app, shell, window, directory, ct) =>
         {
@@ -212,7 +277,8 @@ public class DirectFileUiTests
             Assert.Empty(app.History.GetForPeer(peer.Peer.PeerId));
         });
 
-    private static async Task<(TcpClient Client, AesCipher Cipher)> ConnectAsync(ChatAppService app, string id, bool capable, CancellationToken ct)
+    private static async Task<(TcpClient Client, AesCipher Cipher)> ConnectAsync(ChatAppService app, string id, bool capable,
+        CancellationToken ct, bool receipts = false)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -222,7 +288,7 @@ public class DirectFileUiTests
         var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
         await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
-            { PeerId = id, DisplayName = "Morgan", SupportsDirectFiles = capable }, cipher, ct);
+            { PeerId = id, DisplayName = "Morgan", SupportsDirectFiles = capable, SupportsReceipts = receipts }, cipher, ct);
         await connection;
         return (client, cipher);
     }
@@ -246,7 +312,8 @@ public class DirectFileUiTests
         while (!ready()) await Task.Delay(10, ct);
     }
 
-    private static async Task InWindow(Func<ChatAppService, MainWindowViewModel, MainWindow, string, CancellationToken, Task> test)
+    private static async Task InWindow(Func<ChatAppService, MainWindowViewModel, MainWindow, string, CancellationToken, Task> test,
+        Func<NotificationCue, CancellationToken, Task>? playSound = null)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ChatWindowTests));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -258,7 +325,7 @@ public class DirectFileUiTests
             {
                 await using var app = new ChatAppService(db, enablePortMapping: false, enableLanDiscovery: false);
                 app.Peers.Upsert(new KnownPeer { PeerId = "morgan", DisplayName = "Morgan" });
-                var shell = new MainWindowViewModel(app);
+                var shell = new MainWindowViewModel(app, playSound ?? ((_, _) => Task.CompletedTask));
                 var window = new MainWindow { DataContext = shell };
                 shell.AttachWindow(window);
                 window.Show();

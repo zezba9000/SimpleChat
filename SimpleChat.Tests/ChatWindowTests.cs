@@ -36,7 +36,7 @@ public class ChatWindowTests
             await session.Dispatch(async () =>
             {
                 await using var app = new ChatAppService(db);
-                var shell = new MainWindowViewModel(app);
+                var shell = new MainWindowViewModel(app, (_, _) => Task.CompletedTask);
                 var window = new MainWindow
                 {
                     DataContext = shell,

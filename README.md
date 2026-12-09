@@ -69,6 +69,7 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Share your address | **Settings** → copy the endpoint field |
 | Connect to someone | **New Connection** → paste `IP:Port` |
 | Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
+| Copy text | Drag across message text or a file name, then press **Ctrl+C** (**Cmd+C** on macOS). For long messages, choose **Show more** to select text beyond the preview. |
 | Paste an image | Copy an image, then choose **Paste image** in the composer |
 | Keep a file in chat | **Attach file**, or drag a file onto the conversation. Either person can save it from history later. |
 | Send a file once | Choose **Send File** beside **Attach file**. The online recipient sees the sender, filename, and size, then can deny the offer or accept and choose a save location. Both apps must support this option. |
@@ -76,6 +77,10 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Enlarge an image | Click the image to open it in a separate window. Resize or maximize the window to see more detail. |
 | Delete a message | Click **×**, then **Delete for me** or **Delete for everyone**. A shared deletion takes effect locally immediately and reaches an offline peer when you reconnect. |
 | Clear a chat | **Clear history** opens a confirmation. **Clear for me** affects only this device. **Clear for everyone** also removes the peer’s copies of the messages this device remembers, on reconnect if necessary. **Cancel** changes nothing. |
+
+Both sides of the conversation align on the right. Your bubbles are blue and labeled **You**; your peer’s are amber and show their name.
+
+New incoming chat messages and attachments play a short chime. An incoming **Send File** request has a different sound. On Linux, sound uses `pw-play`, `paplay`, or `aplay`; if none is available, chat and file prompts still work silently.
 
 You can send to a known peer while the chat is offline. Submitted messages show **Queued** and send in order when the peer reconnects, even if you quit in the meantime. An attachment is copied into the outbox when you send it, so moving the original does not interrupt delivery. To cancel an item before delivery starts, delete it locally or clear the chat. Text left in the composer is a draft and is not sent automatically.
 

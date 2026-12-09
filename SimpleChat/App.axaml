@@ -11,6 +11,8 @@
                     <SolidColorBrush x:Key="DividerBrush">#D8DFE5</SolidColorBrush>
                     <SolidColorBrush x:Key="OnlineBrush">#14765B</SolidColorBrush>
                     <SolidColorBrush x:Key="OfflineBrush">#78828E</SolidColorBrush>
+                    <SolidColorBrush x:Key="SentBubbleBrush">#DCEBFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReceivedBubbleBrush">#FFF0D6</SolidColorBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="RailBrush">#20252D</SolidColorBrush>
@@ -18,6 +20,8 @@
                     <SolidColorBrush x:Key="DividerBrush">#404852</SolidColorBrush>
                     <SolidColorBrush x:Key="OnlineBrush">#73DAB1</SolidColorBrush>
                     <SolidColorBrush x:Key="OfflineBrush">#99A3AD</SolidColorBrush>
+                    <SolidColorBrush x:Key="SentBubbleBrush">#223E60</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReceivedBubbleBrush">#4C3928</SolidColorBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

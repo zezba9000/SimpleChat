@@ -1,24 +1,22 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:SimpleChat.ViewModels"
-             xmlns:md="https://github.com/whistyun/Markdown.Avalonia"
+             xmlns:views="using:SimpleChat.Views"
              x:Class="SimpleChat.Views.ChatView"
              x:DataType="vm:ChatSessionViewModel"
              DragDrop.AllowDrop="True">
   <UserControl.Styles>
     <Style Selector="Border.message">
-      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
       <Setter Property="MaxWidth" Value="720" />
       <Setter Property="Padding" Value="14,4,4,10" />
-      <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+      <Setter Property="Background" Value="{DynamicResource ReceivedBubbleBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10,10,10,2" />
+      <Setter Property="CornerRadius" Value="10,10,2,10" />
     </Style>
     <Style Selector="Border.message.outbound">
-      <Setter Property="HorizontalAlignment" Value="Right" />
-      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-      <Setter Property="CornerRadius" Value="10,10,2,10" />
+      <Setter Property="Background" Value="{DynamicResource SentBubbleBrush}" />
     </Style>
     <Style Selector="TextBlock.caption">
       <Setter Property="FontSize" Value="12" />
@@ -49,6 +47,11 @@
               <Border Classes="message" Classes.outbound="{Binding IsOutbound}" Margin="0,4">
                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
                   <WrapPanel Margin="0,6,0,2">
+                    <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold"
+                               IsVisible="{Binding IsOutbound}" Text="You" />
+                    <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold"
+                               IsVisible="{Binding !IsOutbound}" Text="{Binding $parent[UserControl].((vm:ChatSessionViewModel)DataContext).DisplayName}"
+                               TextTrimming="CharacterEllipsis" />
                     <TextBlock Classes="caption" Text="{Binding Timestamp}" />
                     <TextBlock Classes="caption" Margin="8,0,0,0" Text="Queued" FontWeight="SemiBold"
                                IsVisible="{Binding IsPending}" AutomationProperties.LiveSetting="Polite" />
@@ -60,7 +63,7 @@
                           HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
 
                   <StackPanel Grid.Row="1" Spacing="4" IsVisible="{Binding IsText}">
-                    <md:MarkdownScrollViewer Markdown="{Binding PreviewText}" />
+                    <views:ChatMarkdownViewer Markdown="{Binding PreviewText}" />
                     <Button Content="{Binding ExpandLabel}" Command="{Binding ToggleExpandCommand}"
                             IsVisible="{Binding IsLongText}" HorizontalAlignment="Left" />
                   </StackPanel>
@@ -75,8 +78,8 @@
                       </Button>
                       <TextBlock Classes="caption" IsVisible="{Binding !HasImagePreview}" Text="Image preview unavailable" />
                     </StackPanel>
-                    <TextBlock IsVisible="{Binding IsFile}" Text="{Binding FileName, StringFormat=File: {0}}"
-                               FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <SelectableTextBlock IsVisible="{Binding IsFile}" Text="{Binding FileName, StringFormat=File: {0}}"
+                                         FontWeight="SemiBold" TextWrapping="Wrap" />
                     <Button Content="Save as…" Click="OnSaveAttachment" HorizontalAlignment="Left" />
                   </StackPanel>
                 </Grid>

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SimpleChat.Models;
 using SimpleChat.Networking;
 using SimpleChat.Services;
 using SimpleChat.Views;
@@ -14,11 +15,15 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly ChatAppService _app;
     private readonly SemaphoreSlim _offerDialog = new(1, 1);
     private readonly CancellationTokenSource _windowLifetime = new();
+    private readonly NotificationSounds _sounds;
     private Window? _window;
 
-    public MainWindowViewModel(ChatAppService app)
+    public MainWindowViewModel(ChatAppService app) : this(app, NativeNotificationPlayer.PlayAsync) { }
+
+    internal MainWindowViewModel(ChatAppService app, Func<NotificationCue, CancellationToken, Task> playSound)
     {
         _app = app;
+        _sounds = new NotificationSounds(playSound, _windowLifetime.Token);
         Settings = new SettingsViewModel(app);
 
         foreach (var peer in _app.Peers.GetAll())
@@ -62,11 +67,13 @@ public partial class MainWindowViewModel : ViewModelBase
         _window = window;
         _app.ChooseDirectFileDestinationAsync = ChooseDirectFileDestinationAsync;
         _app.DirectFileReceiveFinished += OnDirectFileReceiveFinished;
+        _app.MessageAdded += OnMessageAdded;
         window.Closed += (_, _) =>
         {
             _window = null;
             _app.ChooseDirectFileDestinationAsync = null;
             _app.DirectFileReceiveFinished -= OnDirectFileReceiveFinished;
+            _app.MessageAdded -= OnMessageAdded;
             _windowLifetime.Cancel();
             _windowLifetime.Dispose();
             _app.IncomingConnection -= OnIncomingConnection;
@@ -182,6 +189,13 @@ public partial class MainWindowViewModel : ViewModelBase
         });
     }
 
+    private void OnMessageAdded(object? sender, ChatMessage message)
+    {
+        // The service only publishes inbound additions after a successful new insert.
+        if (message.Direction == MessageDirection.Inbound)
+            _ = _sounds.NotifyAsync(NotificationCue.Message);
+    }
+
     private Task<DirectFileDestination?> ChooseDirectFileDestinationAsync(DirectFileOffer offer, CancellationToken ct) =>
         Dispatcher.UIThread.InvokeAsync<DirectFileDestination?>(async () =>
         {
@@ -196,6 +210,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 {
                     if (lifetime.IsCancellationRequested)
                         return null;
+                    _ = _sounds.NotifyAsync(NotificationCue.FileRequest);
                     var file = await new DirectFileOfferDialog().ShowOfferAsync(owner, offer, lifetime.Token);
                     if (file is null) return null;
                     if (lifetime.IsCancellationRequested)
