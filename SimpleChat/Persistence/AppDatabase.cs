@@ -110,6 +110,12 @@ public sealed class AppDatabase : IDisposable
                 PRIMARY KEY(peer_id, message_id)
             ) WITHOUT ROWID;
 
+            CREATE TABLE IF NOT EXISTS hidden_outbound_ids (
+                peer_id TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                PRIMARY KEY(peer_id, message_id)
+            ) WITHOUT ROWID;
+
             CREATE TABLE IF NOT EXISTS shared_deletions (
                 sequence INTEGER PRIMARY KEY,
                 peer_id TEXT NOT NULL,
@@ -139,6 +145,9 @@ public sealed class AppDatabase : IDisposable
                 """
                 INSERT INTO received_messages (peer_id, message_id)
                 SELECT peer_id, id FROM legacy_messages WHERE direction = 1;
+
+                INSERT INTO hidden_outbound_ids (peer_id, message_id)
+                SELECT peer_id, id FROM legacy_messages WHERE direction = 0 AND deleted != 0;
 
                 INSERT INTO messages (sequence, id, peer_id, direction, type, body, file_path, file_name, created_utc)
                 SELECT rowid, id, peer_id, direction, type, body, file_path, file_name, created_utc

@@ -193,30 +193,69 @@ public sealed partial class MessageHistory
         return cmd.ExecuteNonQuery() != 0;
     });
 
-    // Local delete and clear touch visible history only. Receipts and shared
-    // deletion markers (even those still awaiting delivery) live independently.
-    public bool DeleteMessage(string messageId, string peerId) => _db.WithConnection(db =>
+    public bool DeleteMessage(string messageId, string peerId)
     {
+        ArgumentNullException.ThrowIfNull(messageId);
+        ArgumentNullException.ThrowIfNull(peerId);
+        return RemovePrivately(peerId, messageId) != 0;
+    }
+
+    public void ClearAll() => RemovePrivately(null, null);
+    public void ClearForPeer(string peerId)
+    {
+        ArgumentNullException.ThrowIfNull(peerId);
+        RemovePrivately(peerId, null);
+    }
+
+    private int RemovePrivately(string? peerId, string? messageId) => _db.WithConnection(db =>
+    {
+        using var transaction = db.BeginTransaction();
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "DELETE FROM messages WHERE id = $id AND peer_id = $peer";
-        cmd.Parameters.AddWithValue("$id", messageId);
-        cmd.Parameters.AddWithValue("$peer", peerId);
-        return cmd.ExecuteNonQuery() != 0;
+        cmd.Transaction = transaction;
+        var scope = "";
+        if (peerId is not null)
+        {
+            scope = " AND peer_id = $peer";
+            cmd.Parameters.AddWithValue("$peer", peerId);
+        }
+        if (messageId is not null)
+        {
+            scope += " AND id = $id";
+            cmd.Parameters.AddWithValue("$id", messageId);
+        }
+        // Received IDs already survive in received_messages. Retain the same
+        // knowledge for outbound copies, without retaining content or sharing
+        // anything unless the user later explicitly clears for everyone.
+        cmd.CommandText = "INSERT INTO hidden_outbound_ids (peer_id, message_id) "
+            + "SELECT peer_id, id FROM messages WHERE direction = 0" + scope + " ON CONFLICT DO NOTHING";
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = "DELETE FROM messages WHERE 1" + scope;
+        var removed = cmd.ExecuteNonQuery();
+        transaction.Commit();
+        return removed;
     });
 
-    public void ClearAll() => _db.WithConnection(db =>
+    public void ClearForEveryone(string peerId) => _db.WithConnection(db =>
     {
+        using var transaction = db.BeginTransaction();
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "DELETE FROM messages";
-        cmd.ExecuteNonQuery();
-    });
-
-    public void ClearForPeer(string peerId) => _db.WithConnection(db =>
-    {
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "DELETE FROM messages WHERE peer_id = $peer";
+        cmd.Transaction = transaction;
         cmd.Parameters.AddWithValue("$peer", peerId);
+        // Snapshot identities, not timestamps: a new message can arrive later
+        // with an older timestamp. Never queue a blanket purge on reconnect.
+        cmd.CommandText = """
+            INSERT INTO shared_deletions (peer_id, message_id, is_pending)
+            SELECT peer_id, id, 1 FROM messages WHERE peer_id = $peer
+            UNION ALL
+            SELECT peer_id, message_id, 1 FROM received_messages WHERE peer_id = $peer
+            UNION ALL
+            SELECT peer_id, message_id, 1 FROM hidden_outbound_ids WHERE peer_id = $peer
+            ON CONFLICT(peer_id, message_id) DO NOTHING;
+            DELETE FROM messages WHERE peer_id = $peer;
+            DELETE FROM hidden_outbound_ids WHERE peer_id = $peer;
+            """;
         cmd.ExecuteNonQuery();
+        transaction.Commit();
     });
 
     private static List<ChatMessage> ReadList(SqliteCommand cmd)

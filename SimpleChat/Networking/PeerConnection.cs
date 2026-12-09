@@ -10,7 +10,9 @@ public sealed class PeerConnection : IAsyncDisposable
     private readonly TcpClient _client;
     private readonly NetworkStream _stream;
     private readonly CancellationTokenSource _cts = new();
-    private readonly Channel<ProtocolMessage> _sendQueue = Channel.CreateUnbounded<ProtocolMessage>();
+    private readonly Channel<(ProtocolMessage Frame, TaskCompletionSource? Written)> _sendQueue =
+        Channel.CreateUnbounded<(ProtocolMessage, TaskCompletionSource?)>();
+    private int _queuedDirectFrames;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private AesCipher? _cipher;
     private readonly TaskCompletionSource<bool> _authentication = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,6 +50,7 @@ public sealed class PeerConnection : IAsyncDisposable
     internal bool SupportsReceipts { get; set; }
     internal bool SupportsDeleteReceipts { get; set; }
     internal bool SupportsHistorySync { get; set; }
+    public bool SupportsDirectFiles { get; internal set; }
     internal CancellationToken ClosedToken => _cts.Token;
     internal Task<bool> Authentication => _authentication.Task;
 
@@ -99,17 +102,48 @@ public sealed class PeerConnection : IAsyncDisposable
 
     public async Task SendAsync(ProtocolMessage message, CancellationToken ct = default)
     {
-        await _sendQueue.Writer.WriteAsync(message, ct).ConfigureAwait(false);
+        CheckCapabilities(message);
+        await _sendQueue.Writer.WriteAsync((message, null), ct).ConfigureAwait(false);
+    }
+
+    // Caller has at most one outstanding credit per direction. The socket
+    // writer owns the entire frame; canceling an offer cannot truncate it.
+    internal Task QueueDirectFile(DirectFileMessage message)
+    {
+        CheckCapabilities(message);
+        // Even a peer sending offers without reading the declines cannot
+        // grow the socket queue. Normal stop-and-wait needs only two slots,
+        // plus crossing cancellation/results and the next offer.
+        if (Interlocked.Increment(ref _queuedDirectFrames) > 8)
+        {
+            Interlocked.Decrement(ref _queuedDirectFrames);
+            Close();
+            throw new IOException("Too many outstanding direct file frames.");
+        }
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_sendQueue.Writer.TryWrite((message, written)))
+        {
+            Interlocked.Decrement(ref _queuedDirectFrames);
+            throw new IOException("The peer has disconnected.");
+        }
+        return written.Task;
+    }
+
+    private void CheckCapabilities(ProtocolMessage message)
+    {
+        if (message is DirectFileMessage && (!IsAuthenticated || !SupportsDirectFiles))
+            throw new InvalidOperationException("The peer has not negotiated direct file transfers.");
     }
 
     // The receive loop must keep reading while the send loop flushes receipts.
     // If already closed, the sender retries the same message on the next session.
-    internal void TryQueueReceipt(string id) => _sendQueue.Writer.TryWrite(new MessageReceipt { MessageId = id });
-    internal void TryQueueDeleteReceipt(string id) => _sendQueue.Writer.TryWrite(new DeleteReceiptMessage { MessageId = id });
-    internal void RequestHistory(string[] ids) => _sendQueue.Writer.TryWrite(new HistoryRequest { Ids = ids });
+    internal void TryQueueReceipt(string id) => _sendQueue.Writer.TryWrite((new MessageReceipt { MessageId = id }, null));
+    internal void TryQueueDeleteReceipt(string id) => _sendQueue.Writer.TryWrite((new DeleteReceiptMessage { MessageId = id }, null));
+    internal void RequestHistory(string[] ids) => _sendQueue.Writer.TryWrite((new HistoryRequest { Ids = ids }, null));
 
     public async Task SendImmediateAsync(ProtocolMessage message, CancellationToken ct = default)
     {
+        CheckCapabilities(message);
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -125,9 +159,14 @@ public sealed class PeerConnection : IAsyncDisposable
     {
         try
         {
-            await foreach (var message in _sendQueue.Reader.ReadAllAsync(_cts.Token).ConfigureAwait(false))
+            await foreach (var (message, written) in _sendQueue.Reader.ReadAllAsync(_cts.Token).ConfigureAwait(false))
             {
                 await SendImmediateAsync(message, _cts.Token).ConfigureAwait(false);
+                if (written is not null)
+                {
+                    Interlocked.Decrement(ref _queuedDirectFrames);
+                    written.TrySetResult();
+                }
             }
         }
         catch (OperationCanceledException)
@@ -147,6 +186,7 @@ public sealed class PeerConnection : IAsyncDisposable
             switch (message)
             {
                 case null or AuthHelloMessage or AuthAcceptMessage or AuthDenyMessage:
+                case DirectFileMessage when !SupportsDirectFiles:
                     return;
                 case PingMessage ping:
                     await SendAsync(new PongMessage { TimestampUtcTicks = ping.TimestampUtcTicks }).ConfigureAwait(false);
@@ -163,8 +203,9 @@ public sealed class PeerConnection : IAsyncDisposable
         if (Interlocked.Exchange(ref _closed, 1) != 0)
             return;
         _sendQueue.Writer.TryComplete();
-        _cts.Cancel();
-        _client.Dispose();
+        try { _cts.Cancel(); }
+        catch (AggregateException ex) { System.Diagnostics.Trace.TraceWarning("Canceling peer work: {0}", ex.GetType().Name); }
+        finally { _client.Dispose(); }
     }
 
     public async ValueTask DisposeAsync()

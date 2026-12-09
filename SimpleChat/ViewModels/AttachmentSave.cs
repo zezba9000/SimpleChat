@@ -1,7 +1,6 @@
-using System.Globalization;
-using System.Text;
 using Avalonia.Platform.Storage;
 using SimpleChat.Models;
+using SimpleChat.Services;
 
 namespace SimpleChat.ViewModels;
 
@@ -11,11 +10,17 @@ internal static class AttachmentSave
     {
         var name = message.Type == ChatMessageType.Image
             ? ImageName(message.Body)
-            : SafeFileName(message.FileName ?? message.Body ?? message.FilePath);
+            : message.FileName ?? message.Body ?? message.FilePath;
+        return FileOptions(name, "Save attachment as");
+    }
+
+    internal static FilePickerSaveOptions FileOptions(string? offeredName, string title)
+    {
+        var name = AttachmentName.PortableLeaf(offeredName);
         var extension = Path.GetExtension(name).TrimStart('.');
         return new FilePickerSaveOptions
         {
-            Title = "Save attachment as",
+            Title = title,
             SuggestedFileName = name,
             DefaultExtension = extension is { Length: > 0 and <= 16 } && extension.All(char.IsAsciiLetterOrDigit)
                 ? extension : null,
@@ -47,93 +52,17 @@ internal static class AttachmentSave
         };
     }
 
-    private static string SafeFileName(string? name)
+    internal static Task WriteAsync(Func<Stream> openSource, IStorageFile destination, CancellationToken ct) => Task.Run(async () =>
     {
-        // A Linux peer can send Windows paths and vice versa. Apply portable
-        // filename rules, including when reading pre-existing history.
-        var leaf = Path.GetFileName(name?.Replace('\\', '/')) ?? "";
-        var safe = string.Concat(leaf.Select(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format
-            || "<>:\"|?*".Contains(c) ? '_' : c)).Trim().Trim(' ', '.');
-        if (safe.Length == 0)
-            return "attachment";
-
-        var stem = safe.Split('.', 2)[0].TrimEnd().ToUpperInvariant();
-        if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
-            || (stem is ['C', 'O', 'M', _] or ['L', 'P', 'T', _] && "0123456789¹²³".Contains(stem[3])))
-            safe = "_" + safe;
-
-        if (Encoding.UTF8.GetByteCount(safe) <= 255)
-            return safe;
-        var extension = Path.GetExtension(safe);
-        return extension.Length <= 17 ? "attachment" + extension : "attachment";
-    }
-
-    internal static async Task WriteAsync(Func<Stream> openSource, IStorageFile destination, CancellationToken ct)
-    {
-        // Copy to a sibling first. A legacy attachment can be the destination
-        // itself (even via another path), and the source can fail mid-read.
-        var path = destination.TryGetLocalPath();
-        string? temp = null;
-        var sibling = false;
-        try
+        // Share the same transactional Save As destination as a live transfer.
+        // Close the source before committing in case two paths alias the same file.
+        await using var save = DirectFileDestinationFactory.ForStorageFile(destination, leaveOpen: true);
+        await using (var source = openSource())
         {
-            await Task.Run(async () =>
-            {
-                await using var source = openSource();
-                // Compare the actual opened file, not the original send path:
-                // a retained snapshot may differ from that path's current contents.
-                if (path is not null && source is FileStream file && file.Name == path)
-                    return;
-
-                FileStream? localStage = null;
-                if (path is not null)
-                {
-                    // Sandboxed pickers may grant access to the chosen file only.
-                    try { localStage = CreateStagingFile(Path.GetDirectoryName(path)!); }
-                    catch (UnauthorizedAccessException) { }
-                }
-                sibling = localStage is not null;
-                await using var staging = localStage ?? CreateStagingFile(Path.GetTempPath());
-                temp = staging.Name;
-                await source.CopyToAsync(staging, ct).ConfigureAwait(false);
-            }, ct);
-            ct.ThrowIfCancellationRequested();
-            if (temp is null)
+            if (source is FileStream file && file.Name == destination.TryGetLocalPath())
                 return;
-            if (sibling)
-            {
-                File.Move(temp, path!, overwrite: true);
-                temp = null;
-                return;
-            }
-
-            // Virtual storage has no atomic rename-by-path. The complete
-            // snapshot is ready and the source is closed before opening it.
-            await using var snapshot = File.OpenRead(temp);
-            await using var output = await destination.OpenWriteAsync();
-            if (output.CanSeek)
-            {
-                output.Position = 0;
-                output.SetLength(0);
-            }
-            await snapshot.CopyToAsync(output);
+            await source.CopyToAsync(save.Stream, ct).ConfigureAwait(false);
         }
-        finally
-        {
-            if (temp is not null)
-                File.Delete(temp);
-        }
-    }
-
-    private static FileStream CreateStagingFile(string directory)
-    {
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-        };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        return new FileStream(Path.Combine(directory, $".simplechat-{Guid.NewGuid():N}.tmp"), options);
-    }
+        await save.CommitAsync(ct).ConfigureAwait(false);
+    }, ct);
 }

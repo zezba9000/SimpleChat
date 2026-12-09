@@ -33,9 +33,9 @@
           <TextBlock Text="{Binding DisplayName}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
           <TextBlock Classes="caption" Text="{Binding ConnectionStatus}" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
-        <Button Grid.Column="1" Content="Clear history" Command="{Binding ClearHistoryCommand}"
-                ToolTip.Tip="Clear this chat on this device only."
-                IsEnabled="{Binding !!Messages.Count}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Content="Clear history" Click="OnClearHistory"
+                ToolTip.Tip="Choose whether to clear this chat for you or for everyone."
+                VerticalAlignment="Center" />
       </Grid>
     </Border>
 
@@ -98,10 +98,12 @@
                  PlaceholderText="Write a message…"
                  AutomationProperties.Name="Message" AutomationProperties.HelpText="Enter to send. Shift+Enter for a new line."
                  ToolTip.Tip="Markdown supported. Enter to send. Shift+Enter for a new line." />
-        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
           <Button Content="Paste image" Command="{Binding PasteImageCommand}" ToolTip.Tip="Paste an image from the clipboard" />
           <Button Grid.Column="1" Content="Attach file" Command="{Binding AttachFileCommand}" ToolTip.Tip="Choose a file or drop it into the conversation" />
-          <Button Grid.Column="3" Classes="accent" Content="Send" MinWidth="76" Command="{Binding SendTextCommand}" />
+          <Button Grid.Column="2" Content="Send File" Command="{Binding SendDirectFileCommand}"
+                  ToolTip.Tip="Send a one-time file without adding it to history. Requires a compatible online peer." />
+          <Button Grid.Column="4" Classes="accent" Content="Send" MinWidth="76" Command="{Binding SendTextCommand}" />
         </Grid>
       </StackPanel>
     </Border>

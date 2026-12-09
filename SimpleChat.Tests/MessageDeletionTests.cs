@@ -6,8 +6,10 @@ namespace SimpleChat.Tests;
 
 public class MessageDeletionTests
 {
-    [Fact]
-    public async Task LocalDeletionKeepsPeerCopyAndSharedDeletionRemovesBothFileMessages()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharedDeletionAndClearRemoveManagedFilesButKeepOriginalAndDownload(bool clearHistory)
     {
         var root = Directory.CreateTempSubdirectory("SimpleChatDelete-");
         var aliceDb = Path.Combine(root.FullName, "alice", "chat.db");
@@ -44,12 +46,21 @@ public class MessageDeletionTests
             await using (var saved = File.Create(download))
                 await originalBytes.CopyToAsync(saved, ct);
             var removed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            b.MessageDeleted += (_, id) => removed.TrySetResult(id);
-            await a.DeleteMessageAsync(sent.Id, b.Identity.PeerId, forPeer: true);
+            b.MessageDeleted += (_, id) => { if (id == sent.Id) removed.TrySetResult(id); };
+            if (clearHistory)
+                a.ClearHistory(b.Identity.PeerId, forEveryone: true);
+            else
+                await a.DeleteMessageAsync(sent.Id, b.Identity.PeerId, forPeer: true);
 
             Assert.Equal(sent.Id, await removed.Task.WaitAsync(ct));
             Assert.Empty(a.History.GetForPeer(b.Identity.PeerId));
-            Assert.Equal(image.Id, Assert.Single(b.History.GetForPeer(a.Identity.PeerId)).Id);
+            if (clearHistory)
+            {
+                while (a.History.GetNextPendingDeletion(b.Identity.PeerId) is not null) await Task.Delay(10, ct);
+                Assert.Empty(b.History.GetForPeer(a.Identity.PeerId)); // includes privately hidden outbound image
+            }
+            else
+                Assert.Equal(image.Id, Assert.Single(b.History.GetForPeer(a.Identity.PeerId)).Id);
             Assert.True(File.Exists(source));
             Assert.Equal(await File.ReadAllBytesAsync(source, ct), await File.ReadAllBytesAsync(download, ct));
             Assert.False(File.Exists(sent.FilePath));

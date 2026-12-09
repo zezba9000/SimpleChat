@@ -54,6 +54,15 @@ public partial class ChatView : UserControl
         await session.DeleteMessageAsync(message, choice);
     }
 
+    private async void OnClearHistory(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ChatSessionViewModel session || TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+
+        var dialog = new ClearHistoryDialog { DataContext = session };
+        session.ClearHistory(await dialog.ShowDialog<DeleteMessageChoice>(owner));
+    }
+
     private async void OnSaveAttachment(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: ChatMessageViewModel message }

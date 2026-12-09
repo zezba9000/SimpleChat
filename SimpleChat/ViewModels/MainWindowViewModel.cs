@@ -12,6 +12,8 @@ namespace SimpleChat.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
+    private readonly SemaphoreSlim _offerDialog = new(1, 1);
+    private readonly CancellationTokenSource _windowLifetime = new();
     private Window? _window;
 
     public MainWindowViewModel(ChatAppService app)
@@ -47,14 +49,26 @@ public partial class MainWindowViewModel : ViewModelBase
     private string _statusText = "Starting…";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDirectFileStatus))]
+    private string? _directFileStatus;
+
+    public bool HasDirectFileStatus => DirectFileStatus is not null;
+
+    [ObservableProperty]
     private bool _isSettingsVisible;
 
     public void AttachWindow(Window window)
     {
         _window = window;
+        _app.ChooseDirectFileDestinationAsync = ChooseDirectFileDestinationAsync;
+        _app.DirectFileReceiveFinished += OnDirectFileReceiveFinished;
         window.Closed += (_, _) =>
         {
             _window = null;
+            _app.ChooseDirectFileDestinationAsync = null;
+            _app.DirectFileReceiveFinished -= OnDirectFileReceiveFinished;
+            _windowLifetime.Cancel();
+            _windowLifetime.Dispose();
             _app.IncomingConnection -= OnIncomingConnection;
             _app.PeerConnected -= OnPeerConnected;
             _app.PeerDisconnected -= OnPeerDisconnected;
@@ -99,7 +113,8 @@ public partial class MainWindowViewModel : ViewModelBase
             oldChat.Detach();
 
         IsSettingsVisible = false;
-        CurrentPage = new ChatSessionViewModel(_app, value.Peer, () => _window);
+        CurrentPage = new ChatSessionViewModel(_app, value.Peer, () => _window,
+            reportDirectFileStatus: status => DirectFileStatus = status);
     }
 
     [RelayCommand]
@@ -166,6 +181,52 @@ public partial class MainWindowViewModel : ViewModelBase
             request.Decision.TrySetResult(accepted);
         });
     }
+
+    private Task<DirectFileDestination?> ChooseDirectFileDestinationAsync(DirectFileOffer offer, CancellationToken ct) =>
+        Dispatcher.UIThread.InvokeAsync<DirectFileDestination?>(async () =>
+        {
+            if (_window is not { } owner || ct.IsCancellationRequested)
+                return null;
+
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _windowLifetime.Token);
+            try
+            {
+                await _offerDialog.WaitAsync(lifetime.Token);
+                try
+                {
+                    if (lifetime.IsCancellationRequested)
+                        return null;
+                    var file = await new DirectFileOfferDialog().ShowOfferAsync(owner, offer, lifetime.Token);
+                    if (file is null) return null;
+                    if (lifetime.IsCancellationRequested)
+                    {
+                        file.Dispose();
+                        return null;
+                    }
+                    // A picker can return a network volume. Opening its staging
+                    // file must not block the UI thread.
+                    var destination = await Task.Run(() => DirectFileDestinationFactory.ForStorageFile(file));
+                    if (lifetime.IsCancellationRequested)
+                    {
+                        await destination.DisposeAsync();
+                        return null;
+                    }
+                    StatusText = $"Receiving {offer.FileName} from {offer.DisplayName}…";
+                    return destination;
+                }
+                finally { _offerDialog.Release(); }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return null; }
+        });
+
+    private void OnDirectFileReceiveFinished(object? sender, (DirectFileOffer Offer, bool Saved) result) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_window is null) return;
+            StatusText = result.Saved
+                ? $"Saved {result.Offer.FileName} from {result.Offer.DisplayName}."
+                : $"File transfer stopped: {result.Offer.FileName} was not saved.";
+        });
 
     private void OnPeerConnected(object? sender, PeerConnection connection)
     {

@@ -58,13 +58,16 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Connect to someone | **New Connection** → paste `IP:Port` |
 | Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
 | Paste an image | Copy an image, then choose **Paste image** in the composer |
-| Share a file | **Attach file**, or drag a file onto the conversation |
+| Keep a file in chat | **Attach file**, or drag a file onto the conversation. Either person can save it from history later. |
+| Send a file once | Choose **Send File** beside **Attach file**. The online recipient sees the sender, filename, and size, then can deny the offer or accept and choose a save location. Both apps must support this option. |
 | Save an attachment | On a sent or received image or file, choose **Save as…** and select a destination. This works offline. |
 | Enlarge an image | Click the image to open it in a separate window. Resize or maximize the window to see more detail. |
 | Delete a message | Click **×**, then **Delete for me** or **Delete for everyone**. A shared deletion takes effect locally immediately and reaches an offline peer when you reconnect. |
-| Clear a chat | **Clear history** in the chat header removes only your copy of the conversation. |
+| Clear a chat | **Clear history** opens a confirmation. **Clear for me** affects only this device. **Clear for everyone** also removes the peer’s copies of the messages this device remembers, on reconnect if necessary. **Cancel** changes nothing. |
 
 You can send to a known peer while the chat is offline. Submitted messages show **Queued** and send in order when the peer reconnects, even if you quit in the meantime. An attachment is copied into the outbox when you send it, so moving the original does not interrupt delivery. To cancel an item before delivery starts, delete it locally or clear the chat. Text left in the composer is a draft and is not sent automatically.
+
+**Send File** is different: no file contents are sent before acceptance and destination selection. Neither chat stores the file or a message about it; only the original and the recipient’s chosen copy remain after a successful transfer. A disconnect stops the transfer without queuing a retry. To try again, make a new offer.
 
 ## Data & privacy
 
@@ -79,7 +82,7 @@ Contents typically include:
 - `files/` — received file transfers
 - `outbox/` — snapshots of outgoing files, kept with their chat messages so the sender can save the exact bytes later. For files sent by older versions, saving uses the original file if it is still available.
 
-Clearing history removes local messages and their managed attachments and cancels unsent messages. It does not erase originals or files saved separately. The app keeps IDs, not payloads, to remember private deletions and synchronize shared deletions. There is no cloud sync.
+Clearing history removes the selected conversation’s local messages and managed attachments and cancels its unsent messages. A clear for everyone uses the known message IDs, so it can also remove previously hidden shared messages without erasing new messages or undelivered messages the peer composed separately. Neither choice erases originals, one-time transfers already saved, or separate downloads. The app keeps IDs, not payloads, to remember private deletions and synchronize shared deletions. There is no cloud sync.
 
 On reconnect, two updated peers retry pending messages and shared deletions, then compare IDs for previously confirmed deletions and messages sent with history sync enabled. Only missing content is transferred. A private deletion is not treated as missing content. Earlier versions didn’t record whether a past deletion was shared, so the app does not guess or replay old history on upgrade.
 

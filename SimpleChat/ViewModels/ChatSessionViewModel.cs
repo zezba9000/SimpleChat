@@ -17,12 +17,15 @@ public partial class ChatSessionViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
     private readonly Func<Window?> _getWindow;
+    private readonly Action<string>? _reportDirectFileStatus;
     private bool _detached;
 
-    public ChatSessionViewModel(ChatAppService app, KnownPeer peer, Func<Window?> getWindow)
+    public ChatSessionViewModel(ChatAppService app, KnownPeer peer, Func<Window?> getWindow,
+        Action<string>? reportDirectFileStatus = null)
     {
         _app = app;
         _getWindow = getWindow;
+        _reportDirectFileStatus = reportDirectFileStatus;
         Peer = peer;
         DisplayName = peer.DisplayName;
         PeerId = peer.PeerId;
@@ -61,7 +64,12 @@ public partial class ChatSessionViewModel : ViewModelBase
 
     public ObservableCollection<ChatMessageViewModel> Messages { get; } = new();
 
-    public void SetConnected(bool connected) => IsConnected = connected;
+    public void SetConnected(bool connected)
+    {
+        IsConnected = connected;
+        // A replacement connection can negotiate different capabilities.
+        SendDirectFileCommand.NotifyCanExecuteChanged();
+    }
 
     private void OnMessageAdded(object? sender, ChatMessage message)
     {
@@ -181,6 +189,85 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
+    private bool CanSendDirectFile() => IsConnected && _app.CanSendDirectFile(PeerId);
+
+    [RelayCommand(CanExecute = nameof(CanSendDirectFile))]
+    private Task SendDirectFileAsync() => _getWindow() is { } owner
+        ? PickAndSendDirectFileAsync(owner.StorageProvider.OpenFilePickerAsync)
+        : Task.CompletedTask;
+
+    internal async Task PickAndSendDirectFileAsync(Func<FilePickerOpenOptions, Task<IReadOnlyList<IStorageFile>>> pick)
+    {
+        if (!CanSendDirectFile() || _app.Connections.GetConnection(PeerId) is not { } connection)
+            return;
+
+        var ct = connection.ClosedToken;
+        try
+        {
+            using var file = await PickDirectSourceAsync(pick, ct);
+            if (file is null) return;
+            ct.ThrowIfCancellationRequested();
+            if (file.TryGetLocalPath() is not { } path)
+            {
+                _reportDirectFileStatus?.Invoke("Couldn’t send the file. Choose a file stored on this device.");
+                return;
+            }
+
+            var name = file.Name;
+            _reportDirectFileStatus?.Invoke($"Waiting for {DisplayName} to accept {name}…");
+            bool accepted = false;
+            bool finished = false;
+            void OnAccepted()
+            {
+                accepted = true;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!finished) _reportDirectFileStatus?.Invoke($"Sending {name} to {DisplayName}…");
+                });
+            }
+            try
+            {
+                var saved = await _app.SendDirectFileAsync(PeerId, path, ct, onAccepted: OnAccepted);
+                _reportDirectFileStatus?.Invoke(saved ? $"Transfer complete: {DisplayName} received {name}."
+                    : !accepted ? $"{DisplayName} declined {name}."
+                    : $"Transfer failed: {DisplayName} couldn’t save {name}.");
+            }
+            finally { finished = true; }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _reportDirectFileStatus?.Invoke($"File transfer stopped: {DisplayName} disconnected.");
+        }
+        catch (OperationCanceledException) { } // User cancelled the source picker.
+        catch (Exception ex)
+        {
+            _reportDirectFileStatus?.Invoke($"Couldn’t send the file to {DisplayName}: {ex.Message}");
+        }
+    }
+
+    private static async Task<IStorageFile?> PickDirectSourceAsync(
+        Func<FilePickerOpenOptions, Task<IReadOnlyList<IStorageFile>>> pick, CancellationToken ct)
+    {
+        // The native picker has no cancellation token. Stop the send immediately
+        // on disconnect, releasing any handle that the picker returns afterward.
+        ct.ThrowIfCancellationRequested();
+        var result = new TaskCompletionSource<IStorageFile?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancel = ct.Register(() => result.TrySetCanceled(ct));
+        _ = PickAsync();
+        return await result.Task;
+
+        async Task PickAsync()
+        {
+            try
+            {
+                var files = await pick(new FilePickerOpenOptions { Title = "Send a file directly", AllowMultiple = false });
+                if (!result.TrySetResult(files.FirstOrDefault()))
+                    foreach (var file in files) file.Dispose();
+            }
+            catch (Exception ex) { result.TrySetException(ex); }
+        }
+    }
+
     internal async Task SaveAttachmentAsAsync(ChatMessageViewModel message,
         Func<FilePickerSaveOptions, Task<IStorageFile?>> pickDestination, CancellationToken ct = default)
     {
@@ -250,13 +337,15 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand]
-    private void ClearHistory()
+    public void ClearHistory(DeleteMessageChoice choice)
     {
+        if (choice is not (DeleteMessageChoice.ForMe or DeleteMessageChoice.ForEveryone))
+            return;
+
         ActionError = null;
         try
         {
-            _app.ClearHistory(PeerId);
+            _app.ClearHistory(PeerId, forEveryone: choice == DeleteMessageChoice.ForEveryone);
             Messages.Clear();
         }
         catch (Exception ex)

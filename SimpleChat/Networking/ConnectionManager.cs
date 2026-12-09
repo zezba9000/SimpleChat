@@ -199,6 +199,7 @@ public sealed class ConnectionManager : IAsyncDisposable
                 SupportsReceipts = true,
                 SupportsDeleteReceipts = true,
                 SupportsHistorySync = true,
+                SupportsDirectFiles = true,
                 ListenPort = _localPort > 0 ? _localPort : null,
                 PublicPort = _portMapper.PublicPort,
                 ExpectedPeerId = expectedId
@@ -219,6 +220,7 @@ public sealed class ConnectionManager : IAsyncDisposable
                 connection.SupportsReceipts = accept.SupportsReceipts;
                 connection.SupportsDeleteReceipts = accept.SupportsDeleteReceipts;
                 connection.SupportsHistorySync = accept.SupportsHistorySync;
+                connection.SupportsDirectFiles = accept.SupportsDirectFiles;
                 return Activate(connection, accept.PeerId, accept.DisplayName, connection.RemoteEndPoint?.Port,
                     LocalLinkAddress(connection));
             });
@@ -298,11 +300,13 @@ public sealed class ConnectionManager : IAsyncDisposable
                 SupportsReceipts = true,
                 SupportsDeleteReceipts = true,
                 SupportsHistorySync = true,
+                SupportsDirectFiles = true,
                 DisplayName = _identity.DisplayName
             }, ct).ConfigureAwait(false);
             connection.SupportsReceipts = hello.SupportsReceipts;
             connection.SupportsDeleteReceipts = hello.SupportsDeleteReceipts;
             connection.SupportsHistorySync = hello.SupportsHistorySync;
+            connection.SupportsDirectFiles = hello.SupportsDirectFiles;
             return Activate(connection, hello.PeerId, hello.DisplayName, port, local);
         }
         finally

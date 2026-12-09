@@ -33,7 +33,8 @@ public sealed class DurableMessageHistoryTests : IDisposable
                 INSERT INTO messages VALUES
                     ('old-out', 'p1', 0, 0, 'already sent', NULL, NULL, '2026-01-01T00:00:00.0000000Z', 0),
                     ('old-in', 'p1', 1, 2, 'file', 'received/file', 'file', '2026-01-02T00:00:00.0000000Z', 0),
-                    ('removed', 'p1', 1, 1, 'data:image/png;base64,abc', NULL, NULL, '2026-01-03T00:00:00.0000000Z', 1);
+                    ('removed', 'p1', 1, 1, 'data:image/png;base64,abc', NULL, NULL, '2026-01-03T00:00:00.0000000Z', 1),
+                    ('hidden-out', 'p1', 0, 0, 'old private deletion', NULL, NULL, '2026-01-04T00:00:00.0000000Z', 1);
                 CREATE TABLE local_identity (
                     id INTEGER PRIMARY KEY CHECK (id = 1), peer_id TEXT NOT NULL, display_name TEXT NOT NULL
                 );
@@ -63,6 +64,10 @@ public sealed class DurableMessageHistoryTests : IDisposable
         Assert.False(afterRestart.TryInsertReceived(Incoming("old-in", "p1")));
         Assert.True(afterRestart.TryInsertReceived(Incoming("old-in", "p2")));
         Assert.Null(afterRestart.GetNextPending("p1"));
+        Assert.Null(afterRestart.GetNextPendingDeletion("p1"));
+        afterRestart.ClearForEveryone("p1");
+        Assert.True(afterRestart.MarkDeletionSynced("hidden-out", "p1"));
+        Assert.True(afterRestart.MarkDeletionSynced("removed", "p1"));
     }
 
     [Fact]

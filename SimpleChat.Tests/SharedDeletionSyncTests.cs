@@ -120,6 +120,44 @@ public sealed class SharedDeletionSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task OfflineSharedClearSurvivesRestartAndOnlyDeletesKnownIdsInThisChat()
+    {
+        var (alice, bob, ids) = await SeedAsync("hidden outbound", "hidden inbound", "privately cleared outbound");
+        await using (var a = Open("alice"))
+        await using (var b = Open("bob"))
+        {
+            await a.DeleteMessageAsync(ids[0], bob, forPeer: false);
+            await a.DeleteMessageAsync(ids[1], bob, forPeer: false);
+            a.ClearHistory(bob);
+            Assert.Null(a.History.GetNextPendingDeletion(bob));
+            await b.SendTextAsync(alice, "never delivered before clear");
+        }
+
+        await using (var a = Open("alice"))
+        {
+            a.History.Insert(new ChatMessage { Id = ids[0], PeerId = "other", Body = "unrelated" });
+            await a.SendTextAsync(bob, "pending at clear");
+            a.ClearHistory(bob, forEveryone: true);
+            Assert.Empty(a.History.GetForPeer(bob));
+            Assert.NotNull(a.History.GetNextPendingDeletion(bob));
+            Assert.Null(a.History.GetNextPendingDeletion("other"));
+            // Future is defined by this snapshot, not by unsynchronized clocks.
+            a.History.Enqueue(new ChatMessage { Id = "new", PeerId = bob, Body = "new but backdated",
+                Direction = MessageDirection.Outbound, Type = ChatMessageType.Text, CreatedUtc = DateTimeOffset.UnixEpoch });
+        }
+
+        await using var left = Open("alice");
+        await using var right = Open("bob");
+        Assert.All(ids, id => Assert.NotNull(right.History.GetMessage(id, alice)));
+        await Task.WhenAll(left.StartAsync(Ct), right.StartAsync(Ct));
+        await Until(() => left.History.GetNextPendingDeletion(bob) is null && left.History.GetNextPending(bob) is null
+            && right.History.GetNextPending(alice) is null);
+        foreach (var rows in new[] { left.History.GetForPeer(bob), right.History.GetForPeer(alice) })
+            Assert.Equal(new[] { "new but backdated", "never delivered before clear" }, rows.Select(m => m.Body));
+        Assert.Equal("unrelated", left.History.GetMessage(ids[0], "other")!.Body);
+    }
+
+    [Fact]
     public async Task ReconnectReacknowledgesDurablyRemovedMessageWhenSenderFailedToCommitItsReceipt()
     {
         var (alice, bob, ids) = await SeedAsync("delete once");

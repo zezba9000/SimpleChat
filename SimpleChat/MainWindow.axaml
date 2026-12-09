@@ -67,7 +67,11 @@
     </ContentControl>
     <Border Grid.Row="1" Grid.ColumnSpan="2" Padding="16,6"
             BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
-      <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+      <StackPanel>
+        <TextBlock Text="{Binding DirectFileStatus}" IsVisible="{Binding HasDirectFileStatus}" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding DirectFileStatus}" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
     </Border>
   </Grid>
 </Window>

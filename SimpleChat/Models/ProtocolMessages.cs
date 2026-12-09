@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace SimpleChat.Models;
@@ -12,6 +13,12 @@ namespace SimpleChat.Models;
 [JsonDerivedType(typeof(FileStartMessage), "FileStart")]
 [JsonDerivedType(typeof(FileChunkMessage), "FileChunk")]
 [JsonDerivedType(typeof(FileEndMessage), "FileEnd")]
+[JsonDerivedType(typeof(DirectFileOfferMessage), "DirectFileOffer")]
+[JsonDerivedType(typeof(DirectFileReadyMessage), "DirectFileReady")]
+[JsonDerivedType(typeof(DirectFileChunkMessage), "DirectFileChunk")]
+[JsonDerivedType(typeof(DirectFileEndMessage), "DirectFileEnd")]
+[JsonDerivedType(typeof(DirectFileCancelMessage), "DirectFileCancel")]
+[JsonDerivedType(typeof(DirectFileResultMessage), "DirectFileResult")]
 [JsonDerivedType(typeof(DeleteMessage), "DeleteMessage")]
 [JsonDerivedType(typeof(DeleteReceiptMessage), "DeleteReceipt")]
 [JsonDerivedType(typeof(HistoryOffer), "HistoryOffer")]
@@ -36,6 +43,7 @@ public sealed class AuthHelloMessage : ProtocolMessage
     public bool SupportsReceipts { get; init; }
     public bool SupportsDeleteReceipts { get; init; }
     public bool SupportsHistorySync { get; init; }
+    public bool SupportsDirectFiles { get; init; }
 
     public int? ReconnectPortFor(IPAddress observedAddress)
     {
@@ -61,6 +69,7 @@ public sealed class AuthAcceptMessage : ProtocolMessage
     public bool SupportsReceipts { get; init; }
     public bool SupportsDeleteReceipts { get; init; }
     public bool SupportsHistorySync { get; init; }
+    public bool SupportsDirectFiles { get; init; }
 }
 
 public sealed class AuthDenyMessage : ProtocolMessage
@@ -101,6 +110,59 @@ public sealed class FileChunkMessage : ProtocolMessage
 public sealed class FileEndMessage : ProtocolMessage
 {
     public required string TransferId { get; init; }
+}
+
+// These IDs increase independently in each direction and have no meaning
+// outside this socket. They are never chat message IDs or replay requests.
+public abstract class DirectFileMessage : ProtocolMessage
+{
+    public required long TransferId { get; init; }
+}
+
+public sealed class DirectFileOfferMessage : DirectFileMessage
+{
+    public required string FileName { get; init; }
+    public required long FileSize { get; init; }
+}
+
+// Offset zero accepts the offer. Each subsequent credit is sent only after
+// the previous chunk has reached the destination stream.
+public sealed class DirectFileReadyMessage : DirectFileMessage
+{
+    public required long Offset { get; init; }
+}
+
+public sealed class DirectFileChunkMessage : DirectFileMessage
+{
+    internal const int MaxBytes = 64 * 1024;
+    public required long Offset { get; init; }
+    [JsonConverter(typeof(DirectFileChunkConverter))]
+    public required byte[] Data { get; init; }
+}
+
+internal sealed class DirectFileChunkConverter : JsonConverter<byte[]>
+{
+    public override byte[] Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        const int maxEncodedLength = (DirectFileChunkMessage.MaxBytes + 2) / 3 * 4;
+        if (reader.TokenType != JsonTokenType.String ||
+            (reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length) > maxEncodedLength ||
+            !reader.TryGetBytesFromBase64(out var bytes) || bytes.Length is 0 or > DirectFileChunkMessage.MaxBytes)
+            throw new JsonException("Invalid direct file chunk.");
+        return bytes;
+    }
+
+    public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options) =>
+        writer.WriteBase64StringValue(value);
+}
+
+public sealed class DirectFileEndMessage : DirectFileMessage { }
+public sealed class DirectFileCancelMessage : DirectFileMessage { }
+
+public sealed class DirectFileResultMessage : DirectFileMessage
+{
+    public required bool Committed { get; init; }
+    public bool SaveFailed { get; init; }
 }
 
 public sealed class DeleteMessage : ProtocolMessage

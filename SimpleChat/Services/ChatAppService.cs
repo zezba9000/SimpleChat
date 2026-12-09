@@ -10,6 +10,7 @@ public sealed class ChatAppService : IAsyncDisposable
     private readonly AppDatabase _db;
     private readonly ConcurrentDictionary<(PeerConnection, string), IncomingFile> _incomingFiles = new();
     private readonly ConcurrentDictionary<PeerConnection, OutboxDelivery> _deliveries = new();
+    private readonly ConcurrentDictionary<PeerConnection, DirectFileTransfers> _direct = new();
     private readonly OutboxFiles _outboxFiles;
     private readonly object _queueGate = new();
     private readonly string _filesDirectory;
@@ -34,6 +35,10 @@ public sealed class ChatAppService : IAsyncDisposable
         Connections.IncomingConnection += (s, e) => IncomingConnection?.Invoke(this, e);
         Connections.PeerConnected += (_, connection) =>
         {
+            if (connection.SupportsDirectFiles)
+                _direct[connection] = new DirectFileTransfers(connection, (offer, ct) =>
+                    ChooseDirectFileDestinationAsync?.Invoke(offer, ct) ?? Task.FromResult<DirectFileDestination?>(null),
+                    (offer, saved) => DirectFileReceiveFinished?.Invoke(this, (offer, saved)));
             var delivery = new OutboxDelivery(connection, History, _outboxFiles,
                 (peer, id) => MessageSent?.Invoke(this, (peer, id)));
             _deliveries[connection] = delivery;
@@ -46,6 +51,8 @@ public sealed class ChatAppService : IAsyncDisposable
                 if (_incomingFiles.TryRemove(key, out var transfer))
                     transfer.Dispose();
             _ = RetireAsync(connection);
+            if (_direct.TryGetValue(connection, out var direct))
+                _ = RetireDirectAsync(connection, direct);
             PeerDisconnected?.Invoke(this, connection);
         };
     }
@@ -61,6 +68,23 @@ public sealed class ChatAppService : IAsyncDisposable
     public event EventHandler<ChatMessage>? MessageAdded;
     public event EventHandler<(string PeerId, string MessageId)>? MessageSent;
     public event EventHandler<string>? MessageDeleted;
+
+    public Func<DirectFileOffer, CancellationToken, Task<DirectFileDestination?>>? ChooseDirectFileDestinationAsync { get; set; }
+    public event EventHandler<(DirectFileOffer Offer, bool Saved)>? DirectFileReceiveFinished;
+
+    public bool CanSendDirectFile(string peerId) => Connections.GetConnection(peerId) is { SupportsDirectFiles: true } peer
+        && !peer.ClosedToken.IsCancellationRequested && _direct.ContainsKey(peer);
+
+    // Deliberately separate from SendFileAsync: there is no durable message, spool or retry.
+    public Task<bool> SendDirectFileAsync(string peerId, string path, CancellationToken ct = default, Action? onAccepted = null)
+    {
+        var peer = Connections.GetConnection(peerId);
+        if (peer is null || peer.ClosedToken.IsCancellationRequested)
+            throw new InvalidOperationException("The peer must be online to receive a one-time file.");
+        if (!_direct.TryGetValue(peer, out var session))
+            throw new InvalidOperationException("This peer does not support one-time file transfers.");
+        return session.SendAsync(path, ct, onAccepted);
+    }
 
     public Task StartAsync(CancellationToken ct = default) => Connections.StartAsync(ct);
 
@@ -200,18 +224,22 @@ public sealed class ChatAppService : IAsyncDisposable
         }
     }
 
-    public void ClearHistory(string? peerId = null)
+    public void ClearHistory(string? peerId = null, bool forEveryone = false)
     {
+        if (forEveryone) ArgumentNullException.ThrowIfNull(peerId);
         lock (_queueGate)
         {
             var files = History.GetFiles(peerId);
             if (peerId is null)
                 History.ClearAll();
+            else if (forEveryone)
+                History.ClearForEveryone(peerId);
             else
                 History.ClearForPeer(peerId);
             foreach (var message in files)
                 RemoveAttachment(message);
         }
+        if (forEveryone) WakePeer(peerId!);
     }
 
     private void OnMessageReceived(object? sender, (PeerConnection Connection, ProtocolMessage Message) args)
@@ -221,6 +249,8 @@ public sealed class ChatAppService : IAsyncDisposable
         if (peerId is null)
             return;
 
+        if (_direct.TryGetValue(connection, out var direct) && direct.Handle(message))
+            return;
         switch (message)
         {
             case MessageReceipt receipt:
@@ -347,9 +377,16 @@ public sealed class ChatAppService : IAsyncDisposable
         }
     }
 
+    private async Task RetireDirectAsync(PeerConnection connection, DirectFileTransfers session)
+    {
+        try { await session.StopAsync().ConfigureAwait(false); }
+        finally { _direct.TryRemove(connection, out _); }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await Connections.DisposeAsync().ConfigureAwait(false);
+        await Task.WhenAll(_direct.Values.Select(s => s.StopAsync())).ConfigureAwait(false);
         await Task.WhenAll(_deliveries.Values.Select(s => s.Completion)).ConfigureAwait(false);
         _db.Dispose();
     }

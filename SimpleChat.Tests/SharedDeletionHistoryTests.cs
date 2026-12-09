@@ -170,6 +170,35 @@ public sealed class SharedDeletionHistoryTests : IDisposable
         Assert.True(history.HasReceived("id", "peer"));
     }
 
+    [Fact]
+    public void SharedClearIsAtomicAndDoesNotRequeueConfirmedMarkers()
+    {
+        using var db = new AppDatabase(DatabasePath);
+        var history = new MessageHistory(db);
+        foreach (var id in new[] { "confirmed", "hidden", "queued" })
+            history.Enqueue(Message(id, "peer", MessageDirection.Outbound));
+        history.DeleteForEveryone("confirmed", "peer");
+        history.MarkDeletionSynced("confirmed", "peer");
+        history.DeleteMessage("hidden", "peer");
+        using var cmd = db.Connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TRIGGER reject_clear BEFORE DELETE ON messages
+            BEGIN SELECT RAISE(ABORT, 'simulated failure'); END
+            """;
+        cmd.ExecuteNonQuery();
+        Assert.Throws<SqliteException>(() => history.ClearForEveryone("peer"));
+        Assert.Equal("queued", history.GetNextPending("peer")!.Id);
+        Assert.Null(history.GetNextPendingDeletion("peer"));
+        cmd.CommandText = "DROP TRIGGER reject_clear";
+        cmd.ExecuteNonQuery();
+        history.ClearForEveryone("peer");
+        Assert.Null(history.GetNextPending("peer"));
+        Assert.True(history.MarkDeletionSynced("queued", "peer"));
+        Assert.True(history.MarkDeletionSynced("hidden", "peer"));
+        history.ClearForEveryone("peer");
+        Assert.Null(history.GetNextPendingDeletion("peer"));
+    }
+
     private static ChatMessage Message(string id, string peer, MessageDirection direction = MessageDirection.Inbound,
         ChatMessageType type = ChatMessageType.Text) =>
         new()

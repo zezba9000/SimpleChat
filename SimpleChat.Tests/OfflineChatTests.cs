@@ -149,7 +149,7 @@ public class OfflineChatTests
             });
 
     [Fact]
-    public Task ClipboardImageAndDroppedFileQueueOfflineAndClearLocally() =>
+    public Task OfflineClearConfirmsScopeAndCanIncludePreviouslyHiddenAttachments() =>
         RunHeadlessAsync(async (app, db, ct) =>
             {
                 var peer = new KnownPeer { PeerId = "media-peer", DisplayName = "Morgan" };
@@ -189,10 +189,47 @@ public class OfflineChatTests
                     Assert.Contains(vm.Messages, m => m.IsPending && m.IsFile && m.FileName == "report.txt");
 
                     vm.ComposerText = "Unsubmitted draft";
-                    Assert.True(ButtonNamed(window, "Clear history").Focus());
-                    Stroke(window, PhysicalKey.Space);
+                    Window OpenClearDialog()
+                    {
+                        Assert.True(ButtonNamed(window, "Clear history").Focus());
+                        Stroke(window, PhysicalKey.Space);
+                        return Assert.IsType<ClearHistoryDialog>(Assert.Single(window.OwnedWindows));
+                    }
+                    void DismissWith(Window dialog, PhysicalKey key)
+                    {
+                        dialog.KeyPressQwerty(key, RawInputModifiers.None);
+                        window.KeyReleaseQwerty(key, RawInputModifiers.None); // dialog closed on key-down
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                    var ids = vm.Messages.Select(m => m.Id).ToArray();
+                    var snapshot = vm.Messages.Single(m => m.IsFile).Message.FilePath;
+                    var dialog = OpenClearDialog();
+                    Assert.True(ButtonNamed(dialog, "Cancel").IsFocused);
+                    DismissWith(dialog, PhysicalKey.Enter);
+                    Assert.Empty(window.OwnedWindows);
+                    DismissWith(OpenClearDialog(), PhysicalKey.Escape);
+                    OpenClearDialog().Close(); // Title-bar close is also Cancel.
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal(2, vm.Messages.Count);
+                    Assert.True(File.Exists(snapshot));
+                    Assert.Null(app.History.GetNextPendingDeletion(peer.PeerId));
+
+                    dialog = OpenClearDialog();
+                    Assert.True(ButtonNamed(dialog, "Clear for me").Focus());
+                    Stroke(dialog, PhysicalKey.Space);
+                    while (vm.Messages.Count != 0) await Task.Delay(10, ct);
                     Assert.Empty(vm.Messages);
                     Assert.Empty(app.History.GetForPeer(peer.PeerId));
+                    Assert.False(File.Exists(snapshot));
+                    Assert.Null(app.History.GetNextPendingDeletion(peer.PeerId));
+
+                    // The button still works with no visible rows, so a private
+                    // clear does not make the peer's copies unreachable.
+                    dialog = OpenClearDialog();
+                    Assert.True(ButtonNamed(dialog, "Clear for everyone").Focus());
+                    Stroke(dialog, PhysicalKey.Space);
+                    while (app.History.GetNextPendingDeletion(peer.PeerId) is null) await Task.Delay(10, ct);
+                    Assert.All(ids, id => Assert.True(app.History.HasReceived(id, peer.PeerId)));
                     Assert.Equal("Unsubmitted draft", vm.ComposerText);
                     Assert.True(File.Exists(path));
                 }
@@ -232,7 +269,7 @@ public class OfflineChatTests
 
                     // Clear after the write but before the posted add is processed.
                     app.MessageAdded += (_, _) => Dispatcher.UIThread.Post(
-                        () => chat.ClearHistoryCommand.Execute(null), DispatcherPriority.Send);
+                        () => chat.ClearHistory(DeleteMessageChoice.ForMe), DispatcherPriority.Send);
                     await app.SendTextAsync(alice.PeerId, "Cleared while UI notification is pending");
                     Dispatcher.UIThread.RunJobs();
                     Assert.Empty(app.History.GetForPeer(alice.PeerId));

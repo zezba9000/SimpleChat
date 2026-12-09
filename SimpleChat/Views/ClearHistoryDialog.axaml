@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        x:Class="SimpleChat.Views.ClearHistoryDialog"
+        x:DataType="vm:ChatSessionViewModel"
+        Title="Clear history"
+        Width="480" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock Text="{Binding DisplayName, StringFormat='Clear your chat with {0}?'}"
+               FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <TextBlock Text="Clear for me removes your copy. Clear for everyone also removes the peer’s copies of messages this device remembers, including ones you previously hid."
+               TextWrapping="Wrap" />
+    <TextBlock Text="New messages and messages that haven’t reached this device are kept. Original files and separately saved downloads are not affected."
+               TextWrapping="Wrap" />
+    <TextBlock Text="The peer is offline. If you clear for everyone, their chat will update when you reconnect."
+               IsVisible="{Binding !IsConnected}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+    <StackPanel Margin="0,8,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton" Content="Cancel" IsDefault="True" IsCancel="True" Click="OnCancel" />
+      <Button Content="Clear for me" Click="OnClearForMe" />
+      <Button Content="Clear for everyone" Click="OnClearForEveryone" />
+    </StackPanel>
+  </StackPanel>
+</Window>
