@@ -6,7 +6,7 @@ using SimpleChat.ViewModels;
 
 namespace SimpleChat;
 
-public partial class App : Application
+public partial class App : Application, IAsyncDisposable
 {
     private ChatAppService? _appService;
 
@@ -22,13 +22,10 @@ public partial class App : Application
             _appService = new ChatAppService();
             var vm = new MainWindowViewModel(_appService);
             desktop.MainWindow = new MainWindow(vm);
-            desktop.ShutdownRequested += async (_, _) =>
-            {
-                if (_appService is not null)
-                    await _appService.DisposeAsync();
-            };
         }
 
         base.OnFrameworkInitializationCompleted();
     }
+
+    public ValueTask DisposeAsync() => _appService?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -18,16 +17,29 @@ public sealed class ConnectionManager : IAsyncDisposable
 {
     private readonly KnownPeerStore _peers;
     private readonly LocalIdentity _identity;
-    private readonly ConcurrentDictionary<string, PeerConnection> _connections = new();
+    private readonly object _gate = new();
+    private readonly Dictionary<string, PeerConnection> _connections = new();
+    private readonly HashSet<PeerConnection> _sockets = new();
+    private readonly HashSet<string> _accepting = new();
+    private readonly HashSet<string> _dialing = new();
+    private readonly HashSet<string> _suppressAutoDial = new();
+    private readonly SemaphoreSlim _retryWakeup = new(0, 1);
     private readonly PortMapper _portMapper = new();
+    private readonly bool _enablePortMapping;
+    private readonly CancellationTokenSource _shutdown = new();
+    private CancellationTokenRegistration _startupCancellation;
     private TcpListener? _listener;
-    private CancellationTokenSource? _listenCts;
+    private Task? _startTask;
+    private Task? _disposeTask;
+    private Task _acceptTask = Task.CompletedTask;
+    private Task _reconnectTask = Task.CompletedTask;
     private int _localPort;
 
-    public ConnectionManager(KnownPeerStore peers, LocalIdentity identity)
+    public ConnectionManager(KnownPeerStore peers, LocalIdentity identity, bool enablePortMapping = true)
     {
         _peers = peers;
         _identity = identity;
+        _enablePortMapping = enablePortMapping;
     }
 
     public PortMapper PortMapper => _portMapper;
@@ -68,191 +80,345 @@ public sealed class ConnectionManager : IAsyncDisposable
     public event EventHandler<PeerConnection>? PeerDisconnected;
     public event EventHandler<(PeerConnection Connection, ProtocolMessage Message)>? MessageReceived;
 
-    public async Task StartAsync(CancellationToken ct = default)
+    public Task StartAsync(CancellationToken ct = default)
     {
-        _listener = new TcpListener(IPAddress.Any, 0);
-        _listener.Start();
-        _localPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
-
-        await _portMapper.TryMapAsync(_localPort, ct).ConfigureAwait(false);
-
-        _listenCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _ = Task.Run(() => AcceptLoopAsync(_listenCts.Token));
+        lock (_gate)
+            return _startTask ??= StartCoreAsync(ct);
     }
 
-    private async Task AcceptLoopAsync(CancellationToken ct)
+    private async Task StartCoreAsync(CancellationToken ct)
     {
-        if (_listener is null)
-            return;
-
-        while (!ct.IsCancellationRequested)
-        {
-            try
-            {
-                var client = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-                var connection = new PeerConnection(client, isInbound: true);
-                WireConnection(connection);
-                connection.Start();
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch
-            {
-                // Keep listening
-            }
-        }
-    }
-
-    public async Task<PeerConnection> ConnectAsync(string host, int port, CancellationToken ct = default)
-    {
-        var client = new TcpClient();
-        await client.ConnectAsync(host, port, ct).ConfigureAwait(false);
-        var connection = new PeerConnection(client, isInbound: false);
-        WireConnection(connection);
-
-        var sessionKey = AesCipher.GenerateKey();
-        // AuthHello is plaintext; enable encryption before the receive loop starts
-        // so AuthAccept and later payloads decrypt correctly.
-        await connection.SendImmediateAsync(new AuthHelloMessage
-        {
-            PeerId = _identity.PeerId,
-            DisplayName = _identity.DisplayName,
-            SessionKeyBase64 = Convert.ToBase64String(sessionKey)
-        }, ct).ConfigureAwait(false);
-        connection.EnableEncryption(sessionKey);
-        connection.Start();
-
-        return connection;
-    }
-
-    public PeerConnection? GetConnection(string peerId) =>
-        _connections.TryGetValue(peerId, out var c) ? c : null;
-
-    public IReadOnlyCollection<PeerConnection> ActiveConnections =>
-        _connections.Values.ToList();
-
-    private void WireConnection(PeerConnection connection)
-    {
-        connection.AuthHelloReceived += OnAuthHello;
-        connection.MessageReceived += OnMessage;
-        connection.Disconnected += OnDisconnected;
-    }
-
-    private async void OnAuthHello(object? sender, AuthHelloMessage hello)
-    {
-        if (sender is not PeerConnection connection)
-            return;
-
+        _startupCancellation = ct.Register(_shutdown.Cancel);
+        var lifetime = _shutdown.Token;
+        lifetime.ThrowIfCancellationRequested();
+        var preferred = _peers.Database.GetListenPort();
         try
         {
-            var sessionKey = Convert.FromBase64String(hello.SessionKeyBase64);
-            connection.EnableEncryption(sessionKey);
-
-            if (_peers.IsKnown(hello.PeerId))
-            {
-                await AcceptPeerAsync(connection, hello).ConfigureAwait(false);
-                return;
-            }
-
-            var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            IncomingConnection?.Invoke(this, new IncomingConnectionRequest
-            {
-                Connection = connection,
-                Hello = hello,
-                Decision = decision
-            });
-
-            var accepted = await decision.Task.ConfigureAwait(false);
-            if (accepted)
-                await AcceptPeerAsync(connection, hello).ConfigureAwait(false);
-            else
-            {
-                await connection.SendImmediateAsync(new AuthDenyMessage()).ConfigureAwait(false);
-                await connection.DisposeAsync().ConfigureAwait(false);
-            }
+            _listener = Bind(preferred);
+        }
+        catch (SocketException) when (preferred != 0)
+        {
+            _listener = Bind(0);
+        }
+        try
+        {
+            _localPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _peers.Database.SaveListenPort(_localPort);
+            if (_enablePortMapping)
+                await _portMapper.TryMapAsync(_localPort, lifetime).ConfigureAwait(false);
+            lifetime.ThrowIfCancellationRequested();
+            _acceptTask = AcceptLoopAsync(_listener, lifetime);
+            _reconnectTask = Task.Run(() => ReconnectKnownPeersAsync(lifetime));
         }
         catch
         {
-            await connection.DisposeAsync().ConfigureAwait(false);
+            _listener.Stop();
+            throw;
         }
     }
 
-    private async Task AcceptPeerAsync(PeerConnection connection, AuthHelloMessage hello)
+    private static TcpListener Bind(int port)
     {
-        _peers.Upsert(new KnownPeer
+        var listener = new TcpListener(IPAddress.Any, port);
+        if (OperatingSystem.IsWindows())
+            listener.ExclusiveAddressUse = true;
+        try
         {
-            PeerId = hello.PeerId,
-            DisplayName = hello.DisplayName,
-            LastHost = connection.RemoteEndPoint?.Address.ToString(),
-            LastPort = connection.RemoteEndPoint?.Port,
-            CreatedUtc = DateTimeOffset.UtcNow
-        });
-
-        connection.MarkAuthenticated(hello.PeerId, hello.DisplayName);
-        _connections[hello.PeerId] = connection;
-
-        await connection.SendImmediateAsync(new AuthAcceptMessage
+            listener.Start();
+            return listener;
+        }
+        catch
         {
-            PeerId = _identity.PeerId,
-            DisplayName = _identity.DisplayName
-        }).ConfigureAwait(false);
-
-        PeerConnected?.Invoke(this, connection);
+            listener.Stop();
+            throw;
+        }
     }
 
-    private void OnMessage(object? sender, ProtocolMessage message)
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
     {
-        if (sender is not PeerConnection connection)
-            return;
-
-        if (message is AuthAcceptMessage accept)
+        while (!ct.IsCancellationRequested)
         {
-            connection.MarkAuthenticated(accept.PeerId, accept.DisplayName);
+            TcpClient? client = null;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                var connection = new PeerConnection(client, isInbound: true);
+                StartConnection(connection, token => AcceptInboundAsync(connection, token));
+                client = null; // Connection owns it now.
+            }
+            catch (Exception) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex) when (ex is SocketException or IOException or InvalidOperationException)
+            {
+                // A reset while accepting one socket must not stop the listener.
+            }
+            finally { client?.Dispose(); }
+        }
+    }
+
+    public Task<PeerConnection> ConnectAsync(string host, int port, CancellationToken ct = default) =>
+        DialAsync(host, port, expectedId: null, ct);
+
+    private async Task<PeerConnection> DialAsync(string host, int port, string? expectedId, CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+        var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
+            if (expectedId is not null)
+            {
+                lock (_gate)
+                {
+                    if (_connections.TryGetValue(expectedId, out var existing))
+                    {
+                        client.Dispose();
+                        return existing;
+                    }
+                    if (_accepting.Contains(expectedId))
+                        throw new IOException("An inbound handshake is already in progress.");
+                    // Only arbitrate a crossed dial once TCP actually connected. An
+                    // unreachable old address must not block a working inbound path.
+                    _dialing.Add(expectedId);
+                }
+            }
+            var connection = new PeerConnection(client, isInbound: false);
+            var key = AesCipher.GenerateKey();
+            await connection.SendImmediateAsync(new AuthHelloMessage
+            {
+                PeerId = _identity.PeerId,
+                DisplayName = _identity.DisplayName,
+                SessionKeyBase64 = Convert.ToBase64String(key),
+                ListenPort = _localPort > 0 ? _localPort : null,
+                PublicPort = _portMapper.PublicPort,
+                ExpectedPeerId = expectedId
+            }, linked.Token).ConfigureAwait(false);
+            connection.EnableEncryption(key);
+            StartConnection(connection, async token =>
+            {
+                var reply = await connection.ReadHandshakeAsync(token).ConfigureAwait(false);
+                if (expectedId is not null && (reply is AuthDenyMessage ||
+                    reply is AuthAcceptMessage other && other.PeerId != expectedId))
+                {
+                    lock (_gate)
+                        _suppressAutoDial.Add(expectedId);
+                    return false;
+                }
+                return reply is AuthAcceptMessage accept &&
+                    Activate(connection, accept.PeerId, accept.DisplayName, connection.RemoteEndPoint?.Port);
+            });
+            return connection;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private void StartConnection(PeerConnection connection, Func<CancellationToken, Task<bool>> handshake)
+    {
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested)
+            {
+                connection.Close();
+                _shutdown.Token.ThrowIfCancellationRequested();
+            }
+            _sockets.Add(connection);
+            connection.MessageReceived += (_, message) => MessageReceived?.Invoke(this, (connection, message));
+            connection.Disconnected += (_, _) => RemoveConnection(connection);
+            connection.Start(handshake);
+        }
+    }
+
+    private async Task<bool> AcceptInboundAsync(PeerConnection connection, CancellationToken ct)
+    {
+        if (await connection.ReadHandshakeAsync(ct).ConfigureAwait(false) is not AuthHelloMessage hello)
+            return false;
+        connection.EnableEncryption(Convert.FromBase64String(hello.SessionKeyBase64));
+        if (hello.ExpectedPeerId is not null && hello.ExpectedPeerId != _identity.PeerId)
+        {
+            await connection.SendImmediateAsync(new AuthDenyMessage(), ct).ConfigureAwait(false);
+            return false;
+        }
+
+        bool reserved;
+        lock (_gate)
+        {
+            // Crossed startup dials: both ends keep the socket originated by the
+            // lower peer ID. A peer starting alone can always dial in either direction.
+            reserved = !string.IsNullOrWhiteSpace(hello.PeerId) && hello.PeerId != _identity.PeerId &&
+                !_connections.ContainsKey(hello.PeerId) &&
+                !(_dialing.Contains(hello.PeerId) && string.CompareOrdinal(_identity.PeerId, hello.PeerId) < 0) &&
+                _accepting.Add(hello.PeerId);
+        }
+        if (!reserved)
+            return false;
+        try
+        {
+            if (!_peers.IsKnown(hello.PeerId))
+            {
+                var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var prompt = IncomingConnection;
+                prompt?.Invoke(this, new IncomingConnectionRequest { Connection = connection, Hello = hello, Decision = decision });
+                if (prompt is null || !await decision.Task.WaitAsync(ct).ConfigureAwait(false))
+                {
+                    await connection.SendImmediateAsync(new AuthDenyMessage(), ct).ConfigureAwait(false);
+                    return false;
+                }
+            }
+            await connection.SendImmediateAsync(new AuthAcceptMessage
+            {
+                PeerId = _identity.PeerId,
+                DisplayName = _identity.DisplayName
+            }, ct).ConfigureAwait(false);
+            var port = hello.ReconnectPortFor(connection.RemoteEndPoint!.Address);
+            return Activate(connection, hello.PeerId, hello.DisplayName, port);
+        }
+        finally
+        {
+            lock (_gate)
+                _accepting.Remove(hello.PeerId);
+        }
+    }
+
+    private bool Activate(PeerConnection connection, string peerId, string name, int? port)
+    {
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested || string.IsNullOrWhiteSpace(peerId) || peerId == _identity.PeerId ||
+                _connections.ContainsKey(peerId) || (!connection.IsInbound && _accepting.Contains(peerId)))
+                return false;
             _peers.Upsert(new KnownPeer
             {
-                PeerId = accept.PeerId,
-                DisplayName = accept.DisplayName,
-                LastHost = connection.RemoteEndPoint?.Address.ToString(),
-                LastPort = connection.RemoteEndPoint?.Port,
+                PeerId = peerId,
+                DisplayName = name,
+                LastHost = port.HasValue ? connection.RemoteEndPoint?.Address.ToString() : null,
+                LastPort = port,
                 CreatedUtc = DateTimeOffset.UtcNow
             });
-            _connections[accept.PeerId] = connection;
+            connection.MarkAuthenticated(peerId, name);
+            _suppressAutoDial.Remove(peerId);
+            _connections.Add(peerId, connection);
             PeerConnected?.Invoke(this, connection);
-            return;
+            return true;
         }
+    }
 
-        if (message is AuthDenyMessage)
+    private void RemoveConnection(PeerConnection connection)
+    {
+        lock (_gate)
         {
-            _ = connection.DisposeAsync();
-            return;
+            _sockets.Remove(connection);
+            if (connection.RemotePeerId is { } id && _connections.GetValueOrDefault(id) == connection)
+            {
+                _connections.Remove(id);
+                PeerDisconnected?.Invoke(this, connection);
+                if (!_shutdown.IsCancellationRequested && _retryWakeup.CurrentCount == 0)
+                    _retryWakeup.Release();
+            }
         }
-
-        MessageReceived?.Invoke(this, (connection, message));
     }
 
-    private void OnDisconnected(object? sender, EventArgs e)
+    public PeerConnection? GetConnection(string peerId)
     {
-        if (sender is not PeerConnection connection)
-            return;
-
-        if (connection.RemotePeerId is not null)
-            _connections.TryRemove(connection.RemotePeerId, out _);
-
-        PeerDisconnected?.Invoke(this, connection);
+        lock (_gate)
+            return _connections.GetValueOrDefault(peerId);
     }
 
-    public async ValueTask DisposeAsync()
+    public IReadOnlyCollection<PeerConnection> ActiveConnections
     {
-        _listenCts?.Cancel();
-        try { _listener?.Stop(); } catch { /* ignore */ }
+        get { lock (_gate) return _connections.Values.ToArray(); }
+    }
 
-        foreach (var connection in _connections.Values)
+    private async Task ReconnectKnownPeersAsync(CancellationToken ct)
+    {
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct };
+        int[] backoffSeconds = [1, 4, 15, 60];
+        var backoff = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            await Parallel.ForEachAsync(_peers.GetAll(), options, async (peer, token) =>
+            {
+                if (peer.PeerId == _identity.PeerId || peer.LastPort is not (> 0 and <= 65535) ||
+                    !IPAddress.TryParse(peer.LastHost, out var address) || !IsIndividualAddress(address))
+                    return;
+                lock (_gate)
+                {
+                    if (_suppressAutoDial.Contains(peer.PeerId) || _connections.ContainsKey(peer.PeerId) || _accepting.Contains(peer.PeerId))
+                        return;
+                }
+                if (string.CompareOrdinal(_identity.PeerId, peer.PeerId) > 0)
+                    await Task.Delay(TimeSpan.FromMilliseconds(300), token).ConfigureAwait(false);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                PeerConnection? connection = null;
+                try
+                {
+                    connection = await DialAsync(address.ToString(), peer.LastPort.Value, peer.PeerId, deadline.Token).ConfigureAwait(false);
+                    // Bound the handshake too: a saved endpoint may now host something else.
+                    await connection.Authentication.WaitAsync(deadline.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException)
+                {
+                    token.ThrowIfCancellationRequested();
+                }
+                finally
+                {
+                    if (connection is not null && !connection.Authentication.IsCompletedSuccessfully)
+                        await connection.DisposeAsync().ConfigureAwait(false);
+                    lock (_gate)
+                        _dialing.Remove(peer.PeerId);
+                }
+            }).ConfigureAwait(false);
+
+            if (await _retryWakeup.WaitAsync(TimeSpan.FromSeconds(backoffSeconds[backoff]), ct).ConfigureAwait(false))
+            {
+                // Give a restarting peer a chance to dial us, then try the opposite direction.
+                await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+                backoff = 0;
+            }
+            else
+                backoff = Math.Min(backoff + 1, backoffSeconds.Length - 1);
+        }
+    }
+
+    private static bool IsIndividualAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+        return address.AddressFamily == AddressFamily.InterNetwork
+            ? !address.Equals(IPAddress.Any) && address.GetAddressBytes()[0] < 224
+            : !address.Equals(IPAddress.IPv6Any) && !address.IsIPv6Multicast;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+            return new(_disposeTask ??= DisposeCoreAsync());
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        _shutdown.Cancel();
+        Task? startTask;
+        lock (_gate)
+            startTask = _startTask;
+        if (startTask is not null)
+            try { await startTask.ConfigureAwait(false); } catch { /* startup already failed */ }
+        _listener?.Stop();
+        PeerConnection[] sockets;
+        lock (_gate)
+            sockets = _sockets.ToArray();
+        foreach (var connection in sockets)
+            connection.Close();
+        try { await Task.WhenAll(_acceptTask, _reconnectTask).ConfigureAwait(false); } catch (OperationCanceledException) { }
+        foreach (var connection in sockets)
             await connection.DisposeAsync().ConfigureAwait(false);
-
-        _connections.Clear();
         await _portMapper.DisposeAsync().ConfigureAwait(false);
-        _listenCts?.Dispose();
+        _retryWakeup.Dispose();
+        _startupCancellation.Dispose();
+        _shutdown.Dispose();
     }
 }

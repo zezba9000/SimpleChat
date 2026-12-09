@@ -6,97 +6,93 @@
              x:DataType="vm:ChatSessionViewModel"
              DragDrop.AllowDrop="True">
   <UserControl.Styles>
+    <Style Selector="Border.message">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="MaxWidth" Value="720" />
+      <Setter Property="Padding" Value="14,4,4,10" />
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10,10,10,2" />
+    </Style>
     <Style Selector="Border.message.outbound">
       <Setter Property="HorizontalAlignment" Value="Right" />
-      <Setter Property="Background" Value="#2B5A9E" />
+      <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+      <Setter Property="CornerRadius" Value="10,10,2,10" />
     </Style>
-    <Style Selector="Border.message.inbound">
-      <Setter Property="HorizontalAlignment" Value="Left" />
-      <Setter Property="Background" Value="#3A3A3A" />
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
     </Style>
   </UserControl.Styles>
 
-  <DockPanel Margin="12">
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <TextBlock Text="{Binding DisplayName}" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
-        <TextBlock x:Name="ConnectionStatus" VerticalAlignment="Center" Opacity="0.7" />
-      </StackPanel>
-      <Button Grid.Column="1"
-              Content="Clear history"
-              Command="{Binding ClearHistoryCommand}" />
-    </Grid>
-
-    <Border DockPanel.Dock="Bottom"
-            BorderThickness="1"
-            CornerRadius="6"
-            Padding="8"
-            Margin="0,8,0,0">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4">
-          <Button Content="Image" Command="{Binding PasteImageCommand}" ToolTip.Tip="Paste image from clipboard" />
-          <Button Content="File" Command="{Binding AttachFileCommand}" />
-          <Button Content="Send" Command="{Binding SendTextCommand}" />
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Padding="20,14" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <StackPanel VerticalAlignment="Center" Spacing="2">
+          <TextBlock Text="{Binding DisplayName}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="caption" Text="{Binding ConnectionStatus}" AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
-        <TextBox Text="{Binding ComposerText}"
-                 AcceptsReturn="True"
-                 TextWrapping="Wrap"
-                 MinHeight="60"
-                 PlaceholderText="Write a message (Markdown supported)…"
-                 Margin="0,0,8,0" />
-      </DockPanel>
+        <Button Grid.Column="1" Content="Clear history" Command="{Binding ClearHistoryCommand}"
+                IsEnabled="{Binding !!Messages.Count}" VerticalAlignment="Center" />
+      </Grid>
     </Border>
 
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-      <ItemsControl ItemsSource="{Binding Messages}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:ChatMessageViewModel">
-            <Border Classes="message"
-                    Classes.outbound="{Binding IsOutbound}"
-                    Classes.inbound="{Binding !IsOutbound}"
-                    Margin="0,4"
-                    Padding="10"
-                    CornerRadius="8"
-                    MaxWidth="720">
-              <StackPanel Spacing="6">
-                <TextBlock Text="{Binding Timestamp}" FontSize="11" Opacity="0.7" />
+    <Grid Grid.Row="1">
+      <TextBlock Classes="caption" Text="No messages yet" IsVisible="{Binding !Messages.Count}"
+                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+      <ScrollViewer x:Name="Timeline" HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl x:Name="MessageList" ItemsSource="{Binding Messages}" Margin="20,10">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ChatMessageViewModel">
+              <Border Classes="message" Classes.outbound="{Binding IsOutbound}" Margin="0,4">
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Classes="caption" Text="{Binding Timestamp}" Margin="0,6,0,2" />
+                  <Button Grid.Column="1" Grid.RowSpan="2" Content="×" Click="OnDeleteMessage"
+                          AutomationProperties.Name="{Binding DeleteActionLabel}" ToolTip.Tip="Delete message"
+                          Width="44" Height="44" Padding="0" FontSize="18" VerticalAlignment="Top"
+                          Background="Transparent" BorderThickness="0"
+                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
 
-                <StackPanel IsVisible="{Binding IsText}">
-                  <md:MarkdownScrollViewer Markdown="{Binding PreviewText}" />
-                  <Button Content="{Binding ExpandLabel}"
-                          Command="{Binding ToggleExpandCommand}"
-                          IsVisible="{Binding IsLongText}"
-                          HorizontalAlignment="Left"
-                          Padding="4,2" />
-                </StackPanel>
+                  <StackPanel Grid.Row="1" Spacing="4" IsVisible="{Binding IsText}">
+                    <md:MarkdownScrollViewer Markdown="{Binding PreviewText}" />
+                    <Button Content="{Binding ExpandLabel}" Command="{Binding ToggleExpandCommand}"
+                            IsVisible="{Binding IsLongText}" HorizontalAlignment="Left" />
+                  </StackPanel>
 
-                <StackPanel IsVisible="{Binding IsImage}" Spacing="4">
-                  <Image Source="{Binding Image}"
+                  <Image Grid.Row="1" IsVisible="{Binding IsImage}"
+                         Source="{Binding Image}" AutomationProperties.Name="Shared image"
                          MaxWidth="420"
                          MaxHeight="320"
                          Stretch="Uniform" />
-                </StackPanel>
 
-                <StackPanel IsVisible="{Binding IsFile}" Spacing="4">
-                  <TextBlock Text="{Binding FileName, StringFormat=File: {0}}" FontWeight="SemiBold" />
-                  <TextBlock Text="{Binding FilePath}" Opacity="0.7" TextWrapping="Wrap" />
-                </StackPanel>
+                  <StackPanel Grid.Row="1" IsVisible="{Binding IsFile}" Spacing="3">
+                    <TextBlock Text="{Binding FileName, StringFormat=File: {0}}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" Text="{Binding FilePath}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Grid>
 
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Content="Delete for me"
-                          Command="{Binding $parent[ItemsControl].((vm:ChatSessionViewModel)DataContext).DeleteLocalCommand}"
-                          CommandParameter="{Binding}"
-                          Padding="4,2" />
-                  <Button Content="Delete for peer"
-                          Command="{Binding $parent[ItemsControl].((vm:ChatSessionViewModel)DataContext).DeleteForPeerCommand}"
-                          CommandParameter="{Binding}"
-                          Padding="4,2" />
-                </StackPanel>
-              </StackPanel>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
-  </DockPanel>
+    <Border Grid.Row="2" Padding="20,12,20,16" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+      <StackPanel Spacing="8">
+        <TextBlock IsVisible="{Binding HasActionError}" Text="{Binding ActionError}" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
+        <TextBox x:Name="Composer" Text="{Binding ComposerText, Mode=TwoWay}" AcceptsReturn="True"
+                 TextWrapping="Wrap" MinHeight="52" MaxHeight="144"
+                 PlaceholderText="Write a message…"
+                 AutomationProperties.Name="Message" AutomationProperties.HelpText="Enter to send. Shift+Enter for a new line."
+                 ToolTip.Tip="Markdown supported. Enter to send. Shift+Enter for a new line." />
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+          <Button Content="Paste image" Command="{Binding PasteImageCommand}" ToolTip.Tip="Paste an image from the clipboard" />
+          <Button Grid.Column="1" Content="Attach file" Command="{Binding AttachFileCommand}" ToolTip.Tip="Choose a file or drop it into the conversation" />
+          <Button Grid.Column="3" Classes="accent" Content="Send" MinWidth="76" Command="{Binding SendTextCommand}" />
+        </Grid>
+      </StackPanel>
+    </Border>
+  </Grid>
 </UserControl>

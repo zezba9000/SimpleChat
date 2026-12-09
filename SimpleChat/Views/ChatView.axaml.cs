@@ -1,6 +1,11 @@
+using System.Collections.Specialized;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SimpleChat.ViewModels;
 
 namespace SimpleChat.Views;
@@ -10,35 +15,48 @@ public partial class ChatView : UserControl
     public ChatView()
     {
         InitializeComponent();
+        Composer.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        MessageList.ItemsView.CollectionChanged += OnMessagesChanged;
     }
 
-    protected override void OnDataContextChanged(EventArgs e)
+    private void OnMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        base.OnDataContextChanged(e);
-        if (DataContext is ChatSessionViewModel vm)
-        {
-            vm.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName is nameof(ChatSessionViewModel.IsConnected) or null)
-                    UpdateConnectionStatus();
-            };
-        }
-        UpdateConnectionStatus();
+        // Follow new messages only while reading the latest ones.
+        if (e.Action == NotifyCollectionChangedAction.Reset ||
+            (e.Action == NotifyCollectionChangedAction.Add && Timeline.ScrollBarMaximum.Y - Timeline.Offset.Y <= 2))
+            Dispatcher.UIThread.Post(Timeline.ScrollToEnd, DispatcherPriority.Loaded);
     }
 
-    private void UpdateConnectionStatus()
+    private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
-        if (ConnectionStatus is null)
+        // Enter and Return share a key code. Leave modified keys and IME
+        // composition to the native multiline TextBox.
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None ||
+            DataContext is not ChatSessionViewModel session ||
+            Composer.FindDescendantOfType<TextPresenter>()?.PreeditText is { Length: > 0 })
             return;
-        if (DataContext is ChatSessionViewModel vm)
-            ConnectionStatus.Text = vm.IsConnected ? "Connected" : "Offline";
+
+        e.Handled = true;
+        if (session.SendTextCommand.CanExecute(null))
+            session.SendTextCommand.Execute(null);
+    }
+
+    private async void OnDeleteMessage(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ChatMessageViewModel message }
+            || DataContext is not ChatSessionViewModel session || TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+
+        var dialog = new DeleteMessageDialog { DataContext = session };
+        var choice = await dialog.ShowDialog<DeleteMessageChoice>(owner);
+        await session.DeleteMessageAsync(message, choice);
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        e.DragEffects = e.DataTransfer.Contains(DataFormat.File)
+        e.DragEffects = DataContext is ChatSessionViewModel { IsConnected: true } && e.DataTransfer.Contains(DataFormat.File)
             ? DragDropEffects.Copy
             : DragDropEffects.None;
     }

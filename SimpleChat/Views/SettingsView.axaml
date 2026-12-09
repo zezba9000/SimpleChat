@@ -3,33 +3,31 @@
              xmlns:vm="using:SimpleChat.ViewModels"
              x:Class="SimpleChat.Views.SettingsView"
              x:DataType="vm:SettingsViewModel">
-  <StackPanel Spacing="16" Margin="24">
-    <TextBlock Text="Settings" FontSize="24" FontWeight="SemiBold" />
-
-    <TextBlock Text="Your shareable endpoint" Opacity="0.7" />
-    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBox Grid.Column="0"
-               Text="{Binding DisplayedEndpoint}"
-               IsReadOnly="True"
-               PlaceholderText="IP:Port" />
-      <Button Grid.Column="1"
-              Content="Copy"
-              Command="{Binding CopyEndpointCommand}" />
-    </Grid>
-
-    <CheckBox Content="Show local IP:Port"
-              IsChecked="{Binding ShowLocalEndpoint}" />
-
-    <TextBlock Text="{Binding StatusMessage}"
-               TextWrapping="Wrap"
-               Opacity="0.8" />
-
-    <Separator Margin="0,8" />
-
-    <TextBlock Text="Local identity" Opacity="0.7" />
-    <TextBlock Text="{Binding DisplayName, StringFormat=Name: {0}}" />
-    <TextBlock Text="{Binding LocalPeerId, StringFormat=Peer ID: {0}}"
-               FontFamily="Consolas,Menlo,monospace"
-               TextWrapping="Wrap" />
-  </StackPanel>
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Spacing="16" Margin="24" MaxWidth="720">
+      <TextBlock Text="Settings" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,4" />
+      <Border Classes="settingsCard">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Your connection address" FontWeight="SemiBold" FontSize="17" />
+          <TextBlock Text="Share this address so a peer can connect to you." TextWrapping="Wrap" Opacity="0.75" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Text="{Binding DisplayedEndpoint, Mode=OneWay}" IsReadOnly="True"
+                     AutomationProperties.Name="Your connection address" />
+            <Button Grid.Column="1" Content="Copy" Command="{Binding CopyEndpointCommand}" />
+          </Grid>
+          <CheckBox Content="Show local IP:Port" IsChecked="{Binding ShowLocalEndpoint}"
+                    ToolTip.Tip="Use this address when both peers are on the same local network." />
+          <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
+        </StackPanel>
+      </Border>
+      <Border Classes="settingsCard">
+        <StackPanel Spacing="6">
+          <TextBlock Text="Local identity" FontWeight="SemiBold" FontSize="17" />
+          <TextBlock Text="{Binding DisplayName}" />
+          <SelectableTextBlock Text="{Binding LocalPeerId, StringFormat='Peer ID: {0}'}"
+                               FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>

@@ -11,14 +11,14 @@ public sealed class ChatAppService : IAsyncDisposable
     private readonly ConcurrentDictionary<string, IncomingFileTransfer> _incomingFiles = new();
     private readonly string _filesDirectory;
 
-    public ChatAppService(string? databasePath = null)
+    public ChatAppService(string? databasePath = null, bool enablePortMapping = true)
     {
         var dbPath = databasePath ?? AppDatabase.DefaultDatabasePath;
         _db = new AppDatabase(dbPath);
         Peers = new KnownPeerStore(_db);
         History = new MessageHistory(_db);
         Identity = new LocalIdentityStore(_db).GetOrCreate();
-        Connections = new ConnectionManager(Peers, Identity);
+        Connections = new ConnectionManager(Peers, Identity, enablePortMapping);
 
         var dataDir = Path.GetDirectoryName(dbPath)
                       ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SimpleChat");
@@ -55,50 +55,43 @@ public sealed class ChatAppService : IAsyncDisposable
             Body = text,
             CreatedUtc = DateTimeOffset.UtcNow
         };
+        await RequireConnection(peerId).SendImmediateAsync(new TextMessage
+        {
+            MessageId = message.Id,
+            Text = text,
+            CreatedUtc = message.CreatedUtc
+        }).ConfigureAwait(false);
         History.Insert(message);
         MessageAdded?.Invoke(this, message);
-
-        var connection = Connections.GetConnection(peerId);
-        if (connection is not null)
-        {
-            await connection.SendAsync(new TextMessage
-            {
-                MessageId = message.Id,
-                Text = text,
-                CreatedUtc = message.CreatedUtc
-            }).ConfigureAwait(false);
-        }
     }
 
     public async Task SendImageAsync(string peerId, byte[] data, string mimeType)
     {
+        var connection = RequireConnection(peerId);
+        var encoded = Convert.ToBase64String(data);
         var message = new ChatMessage
         {
             Id = Guid.NewGuid().ToString("N"),
             PeerId = peerId,
             Direction = MessageDirection.Outbound,
             Type = ChatMessageType.Image,
-            Body = $"data:{mimeType};base64,{Convert.ToBase64String(data)}",
+            Body = $"data:{mimeType};base64,{encoded}",
             CreatedUtc = DateTimeOffset.UtcNow
         };
+        await connection.SendImmediateAsync(new ImageMessage
+        {
+            MessageId = message.Id,
+            MimeType = mimeType,
+            DataBase64 = encoded,
+            CreatedUtc = message.CreatedUtc
+        }).ConfigureAwait(false);
         History.Insert(message);
         MessageAdded?.Invoke(this, message);
-
-        var connection = Connections.GetConnection(peerId);
-        if (connection is not null)
-        {
-            await connection.SendAsync(new ImageMessage
-            {
-                MessageId = message.Id,
-                MimeType = mimeType,
-                DataBase64 = Convert.ToBase64String(data),
-                CreatedUtc = message.CreatedUtc
-            }).ConfigureAwait(false);
-        }
     }
 
     public async Task SendFileAsync(string peerId, string filePath, CancellationToken ct = default)
     {
+        var connection = RequireConnection(peerId);
         var fileName = Path.GetFileName(filePath);
         var fileInfo = new FileInfo(filePath);
         var transferId = Guid.NewGuid().ToString("N");
@@ -115,52 +108,54 @@ public sealed class ChatAppService : IAsyncDisposable
             Body = fileName,
             CreatedUtc = DateTimeOffset.UtcNow
         };
-        History.Insert(message);
-        MessageAdded?.Invoke(this, message);
-
-        var connection = Connections.GetConnection(peerId);
-        if (connection is null)
-            return;
-
-        await connection.SendAsync(new FileStartMessage
+        await using var fs = File.OpenRead(filePath);
+        await connection.SendImmediateAsync(new FileStartMessage
         {
             TransferId = transferId,
             MessageId = messageId,
             FileName = fileName,
             FileSize = fileInfo.Length,
             CreatedUtc = message.CreatedUtc
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
 
         const int chunkSize = 64 * 1024;
         var buffer = new byte[chunkSize];
-        await using var fs = File.OpenRead(filePath);
         var sequence = 0;
         int read;
         while ((read = await fs.ReadAsync(buffer.AsMemory(0, chunkSize), ct).ConfigureAwait(false)) > 0)
         {
-            var chunk = buffer.AsSpan(0, read).ToArray();
-            await connection.SendAsync(new FileChunkMessage
+            await connection.SendImmediateAsync(new FileChunkMessage
             {
                 TransferId = transferId,
                 Sequence = sequence++,
-                DataBase64 = Convert.ToBase64String(chunk)
-            }).ConfigureAwait(false);
+                DataBase64 = Convert.ToBase64String(buffer, 0, read)
+            }, ct).ConfigureAwait(false);
         }
 
-        await connection.SendAsync(new FileEndMessage { TransferId = transferId }).ConfigureAwait(false);
+        // Make the bubble (and its delete action) available only once FileEnd
+        // is on the wire, so a deletion can't overtake an unfinished transfer.
+        await connection.SendImmediateAsync(new FileEndMessage { TransferId = transferId }, ct).ConfigureAwait(false);
+        History.Insert(message);
+        MessageAdded?.Invoke(this, message);
     }
 
     public async Task DeleteMessageAsync(string messageId, string peerId, bool forPeer)
     {
-        History.DeleteMessage(messageId);
-        MessageDeleted?.Invoke(this, messageId);
-
+        // Keep the local copy if the peer disconnects before the request can be sent.
         if (forPeer)
-        {
-            var connection = Connections.GetConnection(peerId);
-            if (connection is not null)
-                await connection.SendAsync(new DeleteMessage { MessageId = messageId }).ConfigureAwait(false);
-        }
+            await RequireConnection(peerId).SendImmediateAsync(new DeleteMessage { MessageId = messageId }).ConfigureAwait(false);
+
+        DeleteLocal(messageId, peerId);
+    }
+
+    private PeerConnection RequireConnection(string peerId) =>
+        Connections.GetConnection(peerId) is { IsConnected: true, IsAuthenticated: true } peer
+            ? peer : throw new InvalidOperationException("The peer is offline.");
+
+    private void DeleteLocal(string messageId, string peerId)
+    {
+        if (History.DeleteMessage(messageId, peerId))
+            MessageDeleted?.Invoke(this, messageId);
     }
 
     public void ClearHistory(string? peerId = null)
@@ -248,8 +243,7 @@ public sealed class ChatAppService : IAsyncDisposable
                 break;
             }
             case DeleteMessage delete:
-                History.DeleteMessage(delete.MessageId);
-                MessageDeleted?.Invoke(this, delete.MessageId);
+                DeleteLocal(delete.MessageId, peerId);
                 break;
         }
     }

@@ -13,9 +13,9 @@ public sealed class PeerConnection : IAsyncDisposable
     private readonly Channel<ProtocolMessage> _sendQueue = Channel.CreateUnbounded<ProtocolMessage>();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private AesCipher? _cipher;
-    private Task? _receiveLoop;
-    private Task? _sendLoop;
-    private bool _encryptionEnabled;
+    private readonly TaskCompletionSource<bool> _authentication = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? _runTask;
+    private int _closed;
 
     public PeerConnection(TcpClient client, bool isInbound)
     {
@@ -31,29 +31,53 @@ public sealed class PeerConnection : IAsyncDisposable
     public string? RemoteDisplayName { get; private set; }
     public bool IsAuthenticated { get; private set; }
     public bool IsConnected => _client.Connected;
+    internal Task<bool> Authentication => _authentication.Task;
 
     public event EventHandler<ProtocolMessage>? MessageReceived;
     public event EventHandler? Disconnected;
-    public event EventHandler<AuthHelloMessage>? AuthHelloReceived;
 
-    public void EnableEncryption(byte[] sessionKey)
-    {
-        _cipher = new AesCipher(sessionKey);
-        _encryptionEnabled = true;
-    }
+    internal void EnableEncryption(byte[] sessionKey) => _cipher = new AesCipher(sessionKey);
 
-    public void MarkAuthenticated(string peerId, string displayName)
+    internal void MarkAuthenticated(string peerId, string displayName)
     {
         RemotePeerId = peerId;
         RemoteDisplayName = displayName;
         IsAuthenticated = true;
     }
 
-    public void Start()
+    internal void Start(Func<CancellationToken, Task<bool>> handshake)
     {
-        _receiveLoop = Task.Run(ReceiveLoopAsync);
-        _sendLoop = Task.Run(SendLoopAsync);
+        _runTask = Task.Run(async () =>
+        {
+            Task? sendLoop = null;
+            try
+            {
+                if (!await handshake(_cts.Token).ConfigureAwait(false))
+                    return;
+
+                _authentication.TrySetResult(true);
+                sendLoop = SendLoopAsync();
+                await ReceiveLoopAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Invalid handshake, cancellation or transport loss ends only this socket.
+            }
+            finally
+            {
+                Close();
+                if (sendLoop is not null)
+                    await sendLoop.ConfigureAwait(false);
+                _authentication.TrySetResult(false);
+                Disconnected?.Invoke(this, EventArgs.Empty);
+            }
+        });
     }
+
+    // A stale saved endpoint can belong to a different service. Only a small
+    // identity frame is expected here; authenticated chat frames remain unrestricted.
+    internal Task<ProtocolMessage?> ReadHandshakeAsync(CancellationToken ct) =>
+        MessageFramer.ReadFrameAsync(_stream, _cipher, ct, maxPayloadBytes: 64 * 1024);
 
     public async Task SendAsync(ProtocolMessage message, CancellationToken ct = default)
     {
@@ -65,8 +89,7 @@ public sealed class PeerConnection : IAsyncDisposable
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var cipher = _encryptionEnabled ? _cipher : null;
-            await MessageFramer.WriteFrameAsync(_stream, message, cipher, ct).ConfigureAwait(false);
+            await MessageFramer.WriteFrameAsync(_stream, message, _cipher, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -80,16 +103,7 @@ public sealed class PeerConnection : IAsyncDisposable
         {
             await foreach (var message in _sendQueue.Reader.ReadAllAsync(_cts.Token).ConfigureAwait(false))
             {
-                await _writeLock.WaitAsync(_cts.Token).ConfigureAwait(false);
-                try
-                {
-                    var cipher = _encryptionEnabled ? _cipher : null;
-                    await MessageFramer.WriteFrameAsync(_stream, message, cipher, _cts.Token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    _writeLock.Release();
-                }
+                await SendImmediateAsync(message, _cts.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -97,69 +111,42 @@ public sealed class PeerConnection : IAsyncDisposable
         }
         catch
         {
-            await CloseInternalAsync().ConfigureAwait(false);
+            Close();
         }
     }
 
     private async Task ReceiveLoopAsync()
     {
-        try
+        while (!_cts.IsCancellationRequested)
         {
-            while (!_cts.IsCancellationRequested)
+            var message = await MessageFramer.ReadFrameAsync(_stream, _cipher, _cts.Token).ConfigureAwait(false);
+            switch (message)
             {
-                var cipher = _encryptionEnabled ? _cipher : null;
-                var message = await MessageFramer.ReadFrameAsync(_stream, cipher, _cts.Token).ConfigureAwait(false);
-                if (message is null)
+                case null or AuthHelloMessage or AuthAcceptMessage or AuthDenyMessage:
+                    return;
+                case PingMessage ping:
+                    await SendAsync(new PongMessage { TimestampUtcTicks = ping.TimestampUtcTicks }).ConfigureAwait(false);
                     break;
-
-                switch (message)
-                {
-                    case AuthHelloMessage hello:
-                        AuthHelloReceived?.Invoke(this, hello);
-                        break;
-                    case PingMessage ping:
-                        await SendAsync(new PongMessage { TimestampUtcTicks = ping.TimestampUtcTicks }).ConfigureAwait(false);
-                        break;
-                    default:
-                        MessageReceived?.Invoke(this, message);
-                        break;
-                }
+                default:
+                    MessageReceived?.Invoke(this, message);
+                    break;
             }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-            // Connection dropped
-        }
-        finally
-        {
-            await CloseInternalAsync().ConfigureAwait(false);
         }
     }
 
-    private async Task CloseInternalAsync()
+    internal void Close()
     {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+            return;
         _sendQueue.Writer.TryComplete();
-        try { _cts.Cancel(); } catch { /* ignore */ }
-        try { _stream.Close(); } catch { /* ignore */ }
-        try { _client.Close(); } catch { /* ignore */ }
-        Disconnected?.Invoke(this, EventArgs.Empty);
-        await Task.CompletedTask;
+        _cts.Cancel();
+        _client.Dispose();
     }
 
     public async ValueTask DisposeAsync()
     {
-        _sendQueue.Writer.TryComplete();
-        _cts.Cancel();
-        if (_receiveLoop is not null)
-            try { await _receiveLoop.ConfigureAwait(false); } catch { /* ignore */ }
-        if (_sendLoop is not null)
-            try { await _sendLoop.ConfigureAwait(false); } catch { /* ignore */ }
-        _stream.Dispose();
-        _client.Dispose();
-        _cts.Dispose();
-        _writeLock.Dispose();
+        Close();
+        if (_runTask is not null)
+            await _runTask.ConfigureAwait(false);
     }
 }

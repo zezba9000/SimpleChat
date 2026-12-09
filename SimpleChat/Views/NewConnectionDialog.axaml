@@ -3,16 +3,16 @@
         x:Class="SimpleChat.Views.NewConnectionDialog"
         Title="New Connection"
         Width="420"
-        Height="180"
+        SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         CanResize="False">
-  <StackPanel Margin="20" Spacing="12">
-    <TextBlock Text="Enter peer endpoint (IP:Port)" />
-    <TextBox x:Name="EndpointBox"
-             MinHeight="32" />
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="Cancel" Click="OnCancel" />
-      <Button Content="Connect" Click="OnConnect" IsDefault="True" />
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock Text="Connect to a peer" FontSize="20" FontWeight="SemiBold" />
+    <TextBlock Text="Paste the address from your peer’s Settings." Opacity="0.75" TextWrapping="Wrap" />
+    <TextBox x:Name="EndpointBox" PlaceholderText="IP:Port" AutomationProperties.Name="Peer address" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+      <Button Content="Cancel" Click="OnCancel" IsCancel="True" />
+      <Button Content="Connect" Classes="accent" Click="OnConnect" IsDefault="True" />
     </StackPanel>
   </StackPanel>
 </Window>

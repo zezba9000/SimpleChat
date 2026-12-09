@@ -29,6 +29,7 @@ public partial class ChatMessageViewModel : ViewModelBase
     public string? FileName => Message.FileName ?? Message.Body;
     public string? FilePath => Message.FilePath;
     public string Timestamp => Message.CreatedUtc.ToLocalTime().ToString("g");
+    public string DeleteActionLabel => $"Delete {(IsOutbound ? "sent" : "received")} message from {Timestamp}";
     public bool IsLongText { get; }
     public Bitmap? Image { get; }
 
@@ -54,6 +55,7 @@ public partial class ChatMessageViewModel : ViewModelBase
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewText), nameof(ExpandLabel))]
     private bool _isExpanded;
 
     public string PreviewText
@@ -68,13 +70,8 @@ public partial class ChatMessageViewModel : ViewModelBase
         }
     }
 
-    public string ExpandLabel => IsExpanded ? "Collapse" : "Expand";
+    public string ExpandLabel => IsExpanded ? "Show less" : "Show more";
 
     [RelayCommand]
-    private void ToggleExpand()
-    {
-        IsExpanded = !IsExpanded;
-        OnPropertyChanged(nameof(PreviewText));
-        OnPropertyChanged(nameof(ExpandLabel));
-    }
+    private void ToggleExpand() => IsExpanded = !IsExpanded;
 }

@@ -37,13 +37,15 @@ dotnet test
 ## Quick start
 
 1. Start SimpleChat on both machines.
-2. On each side, open **Settings** and copy the shareable `IP:Port` endpoint.
-3. Exchange endpoints (message, email, etc.).
-4. Click **New Connection**, paste the other person’s `IP:Port`, and connect.
+2. On the receiving machine, open **Settings** and copy the connection address. Use **Show local IP:Port** if both machines are on the same LAN.
+3. Share that address with the other person.
+4. On the other machine, click **New connection**, paste the `IP:Port`, and connect. Only one person needs to initiate the connection.
 5. The receiving side gets an Accept / Deny prompt (first time only).
-6. Once accepted, chat normally. That peer is remembered for future reconnects.
+6. Once accepted, the conversation shows **Online** in the sidebar. After you quit and reopen the app, it tries to reconnect to saved peers without another invitation.
 
 If NAT mapping fails, the app still listens on a local port. Forward that port on your router (or use LAN IPs) and share the reachable address instead.
+
+SimpleChat reuses its listening port when available. It retries saved peer addresses in the background on startup and after a disconnect, so either person can reopen the app first. There is no discovery server: if both addresses have changed, or an older version saved a temporary port, connect once using the current address from Settings. This refreshes the address without starting a new conversation.
 
 ## Using the app
 
@@ -51,10 +53,10 @@ If NAT mapping fails, the app still listens on a local port. Forward that port o
 |--------|-----|
 | Share your address | **Settings** → copy the endpoint field |
 | Connect to someone | **New Connection** → paste `IP:Port` |
-| Send text | Type in the composer (Markdown supported) → **Send** |
-| Paste an image | Copy an image, then **Image** in the chat toolbar |
-| Share a file | **File**, or drag a file onto the chat view |
-| Delete a message | **Delete for me** or **Delete for peer** on a bubble |
+| Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
+| Paste an image | Copy an image, then choose **Paste image** in the composer |
+| Share a file | **Attach file**, or drag a file onto the conversation |
+| Delete a message | Click **×** on the message, then **Delete for me** or **Delete for everyone**. The latter requires a connected peer. **Cancel** keeps both copies. |
 | Clear a chat | **Clear history** in the chat header |
 
 ## Data & privacy

@@ -1,0 +1,21 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        x:Class="SimpleChat.Views.DeleteMessageDialog"
+        x:DataType="vm:ChatSessionViewModel"
+        Title="Delete message"
+        Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock Text="Delete this message?" FontSize="20" FontWeight="SemiBold" />
+    <TextBlock Text="Delete only your copy, or ask the connected peer to delete theirs as well." TextWrapping="Wrap" />
+    <TextBlock Text="The peer is offline. Delete for everyone is unavailable until you reconnect."
+               IsVisible="{Binding !IsConnected}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+    <StackPanel Margin="0,8,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Click="OnCancel" />
+      <Button Content="Delete for me" Click="OnDeleteForMe" />
+      <Button Content="Delete for everyone" IsEnabled="{Binding IsConnected}" Click="OnDeleteForEveryone" />
+    </StackPanel>
+  </StackPanel>
+</Window>

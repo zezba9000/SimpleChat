@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using SimpleChat.Models;
 using SimpleChat.Networking;
 using SimpleChat.Services;
 using SimpleChat.Views;
@@ -21,21 +20,27 @@ public partial class MainWindowViewModel : ViewModelBase
         Settings = new SettingsViewModel(app);
 
         foreach (var peer in _app.Peers.GetAll())
-            Peers.Add(peer);
+            Peers.Add(new PeerListItemViewModel(peer));
 
         _app.IncomingConnection += OnIncomingConnection;
         _app.PeerConnected += OnPeerConnected;
         _app.PeerDisconnected += OnPeerDisconnected;
+
+        if (Peers.Count > 0)
+            SelectedPeer = Peers[0];
+        else
+            ShowSettings();
     }
 
     public SettingsViewModel Settings { get; }
-    public ObservableCollection<KnownPeer> Peers { get; } = new();
+    public ObservableCollection<PeerListItemViewModel> Peers { get; } = new();
+    public bool NoPeers => Peers.Count == 0;
 
     [ObservableProperty]
     private ViewModelBase? _currentPage;
 
     [ObservableProperty]
-    private KnownPeer? _selectedPeer;
+    private PeerListItemViewModel? _selectedPeer;
 
     [ObservableProperty]
     private string _statusText = "Starting…";
@@ -43,7 +48,19 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isSettingsVisible;
 
-    public void AttachWindow(Window window) => _window = window;
+    public void AttachWindow(Window window)
+    {
+        _window = window;
+        window.Closed += (_, _) =>
+        {
+            _window = null;
+            _app.IncomingConnection -= OnIncomingConnection;
+            _app.PeerConnected -= OnPeerConnected;
+            _app.PeerDisconnected -= OnPeerDisconnected;
+            if (CurrentPage is ChatSessionViewModel chat)
+                chat.Detach();
+        };
+    }
 
     public async Task InitializeAsync()
     {
@@ -51,10 +68,10 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             await _app.StartAsync();
             Settings.Refresh();
-            StatusText = _app.Connections.PortMapper.IsMapped
-                ? $"Listening — {_app.Connections.ShareEndpoint}"
-                : $"Listening locally on port {_app.Connections.LocalPort} (NAT unavailable)";
-            ShowSettings();
+            if (StatusText == "Starting…")
+                StatusText = _app.Connections.PortMapper.IsMapped
+                    ? $"Listening at {_app.Connections.ShareEndpoint}"
+                    : $"Listening on local port {_app.Connections.LocalPort}";
         }
         catch (Exception ex)
         {
@@ -62,7 +79,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    partial void OnSelectedPeerChanged(KnownPeer? value)
+    partial void OnSelectedPeerChanged(PeerListItemViewModel? value)
     {
         if (value is null)
             return;
@@ -71,7 +88,7 @@ public partial class MainWindowViewModel : ViewModelBase
             oldChat.Detach();
 
         IsSettingsVisible = false;
-        CurrentPage = new ChatSessionViewModel(_app, value, () => _window);
+        CurrentPage = new ChatSessionViewModel(_app, value.Peer, () => _window);
     }
 
     [RelayCommand]
@@ -106,8 +123,13 @@ public partial class MainWindowViewModel : ViewModelBase
         try
         {
             StatusText = $"Connecting to {host}:{port}…";
-            await _app.Connections.ConnectAsync(host, port);
-            StatusText = $"Connected to {host}:{port}, waiting for accept…";
+            var connection = await _app.Connections.ConnectAsync(host, port);
+            if (!connection.IsAuthenticated)
+            {
+                StatusText = $"Waiting for {host}:{port} to accept…";
+                if (!await connection.Authentication)
+                    StatusText = $"Connection to {host}:{port} was declined or closed.";
+            }
         }
         catch (Exception ex)
         {
@@ -138,25 +160,33 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (connection.RemotePeerId is null)
+            if (_window is null || connection.RemotePeerId is null)
                 return;
 
-            var existing = Peers.FirstOrDefault(p => p.PeerId == connection.RemotePeerId);
-            if (existing is null)
+            var item = Peers.FirstOrDefault(p => p.Peer.PeerId == connection.RemotePeerId);
+            if (item is null)
             {
                 var peer = _app.Peers.GetById(connection.RemotePeerId);
-                if (peer is not null)
-                    Peers.Add(peer);
+                if (peer is null)
+                    return;
+                item = new PeerListItemViewModel(peer);
+                Peers.Add(item);
+                OnPropertyChanged(nameof(NoPeers));
+                if (Peers.Count == 1)
+                    SelectedPeer = item;
             }
-            else if (connection.RemoteDisplayName is not null)
-            {
-                existing.DisplayName = connection.RemoteDisplayName;
-            }
+            if (connection.RemoteDisplayName is { } name)
+                item.Peer.DisplayName = item.DisplayName = name;
 
+            item.IsOnline = _app.Connections.GetConnection(connection.RemotePeerId)?.IsConnected == true;
             if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == connection.RemotePeerId)
-                chat.SetConnected(true);
+            {
+                chat.DisplayName = item.DisplayName;
+                chat.SetConnected(item.IsOnline);
+            }
 
-            StatusText = $"Connected to {connection.RemoteDisplayName ?? connection.RemotePeerId}";
+            if (item.IsOnline)
+                StatusText = $"Connected to {item.DisplayName}";
         });
     }
 
@@ -164,10 +194,16 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == connection.RemotePeerId)
+            var id = connection.RemotePeerId;
+            if (id is null || _app.Connections.GetConnection(id)?.IsConnected == true)
+                return;
+            var item = Peers.FirstOrDefault(p => p.Peer.PeerId == id);
+            if (item is not null)
+                item.IsOnline = false;
+            if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == id)
                 chat.SetConnected(false);
 
-            StatusText = $"Disconnected from {connection.RemoteDisplayName ?? connection.RemotePeerId ?? "peer"}";
+            StatusText = $"{connection.RemoteDisplayName ?? id} is offline";
         });
     }
 

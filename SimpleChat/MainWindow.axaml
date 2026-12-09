@@ -2,7 +2,6 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleChat.ViewModels"
         xmlns:views="using:SimpleChat.Views"
-        xmlns:models="using:SimpleChat.Models"
         mc:Ignorable="d" xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         x:Class="SimpleChat.MainWindow"
@@ -14,50 +13,61 @@
         MinWidth="720"
         MinHeight="480"
         WindowStartupLocation="CenterScreen">
-  <DockPanel>
-    <Border DockPanel.Dock="Bottom"
-            Padding="10,6"
-            BorderThickness="0,1,0,0">
-      <TextBlock Text="{Binding StatusText}" Opacity="0.8" TextTrimming="CharacterEllipsis" />
-    </Border>
-
-    <Grid ColumnDefinitions="240,*">
-      <DockPanel Grid.Column="0" Margin="8">
-        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
-          <TextBlock Text="SimpleChat" FontSize="18" FontWeight="SemiBold" />
-          <Button Content="New Connection" Command="{Binding NewConnectionCommand}" HorizontalAlignment="Stretch" />
-          <Button Content="Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Stretch" />
+  <Window.Styles>
+    <Style Selector="Ellipse.presence">
+      <Setter Property="Width" Value="8" />
+      <Setter Property="Height" Value="8" />
+      <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+    </Style>
+    <Style Selector="Ellipse.presence.online">
+      <Setter Property="Fill" Value="{DynamicResource OnlineBrush}" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto" ColumnDefinitions="224,*">
+    <Border Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource DividerBrush}"
+            BorderThickness="0,0,1,0" Padding="16,22,16,16">
+      <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Image Source="/Assets/icon.png" Width="32" Height="32" />
+          <TextBlock Text="SimpleChat" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
-
-        <TextBlock DockPanel.Dock="Top" Text="Peers" Opacity="0.7" Margin="0,8,0,4" />
-        <ListBox ItemsSource="{Binding Peers}"
-                 SelectedItem="{Binding SelectedPeer}">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="models:KnownPeer">
-              <StackPanel>
-                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding PeerId}"
-                           FontSize="11"
-                           Opacity="0.6"
-                           FontFamily="Consolas,Menlo,monospace" />
-              </StackPanel>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </DockPanel>
-
-      <Border Grid.Column="1" BorderThickness="1,0,0,0">
-        <ContentControl Content="{Binding CurrentPage}">
-          <ContentControl.DataTemplates>
-            <DataTemplate DataType="vm:SettingsViewModel">
-              <views:SettingsView />
-            </DataTemplate>
-            <DataTemplate DataType="vm:ChatSessionViewModel">
-              <views:ChatView />
-            </DataTemplate>
-          </ContentControl.DataTemplates>
-        </ContentControl>
-      </Border>
-    </Grid>
-  </DockPanel>
+        <Button Grid.Row="1" Content="+  New connection" Classes="accent"
+                Command="{Binding NewConnectionCommand}" Margin="0,22,0,24"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        <TextBlock Grid.Row="2" Text="Conversations" FontWeight="SemiBold" Margin="4,0,0,8" />
+        <Grid Grid.Row="3">
+          <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
+                   Background="Transparent" BorderThickness="0" Padding="0"
+                   AutomationProperties.Name="Conversations">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:PeerListItemViewModel">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="2,4" ToolTip.Tip="{Binding Peer.PeerId}">
+                  <Ellipse Classes="presence" Classes.online="{Binding IsOnline}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Status}" FontSize="12" Opacity="0.72" />
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock IsVisible="{Binding NoPeers}" Margin="4,6" Opacity="0.75" TextWrapping="Wrap"
+                     IsHitTestVisible="False" Text="Connect with a peer to start your first chat." />
+        </Grid>
+        <Button Grid.Row="4" Content="Settings" HorizontalAlignment="Stretch"
+                Margin="0,12,0,0" Command="{Binding ShowSettingsCommand}" />
+      </Grid>
+    </Border>
+    <ContentControl Grid.Column="1" Content="{Binding CurrentPage}" HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch">
+      <ContentControl.DataTemplates>
+        <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
+        <DataTemplate DataType="vm:ChatSessionViewModel"><views:ChatView /></DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
+    <Border Grid.Row="1" Grid.ColumnSpan="2" Padding="16,6"
+            BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+      <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+    </Border>
+  </Grid>
 </Window>

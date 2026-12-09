@@ -9,9 +9,9 @@ public sealed class MessageHistory
 
     public MessageHistory(AppDatabase db) => _db = db;
 
-    public void Insert(ChatMessage message)
+    public void Insert(ChatMessage message) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText =
             """
             INSERT INTO messages (id, peer_id, direction, type, body, file_path, file_name, created_utc, deleted)
@@ -26,11 +26,11 @@ public sealed class MessageHistory
         cmd.Parameters.AddWithValue("$name", (object?)message.FileName ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$created", message.CreatedUtc.UtcDateTime.ToString("O"));
         cmd.ExecuteNonQuery();
-    }
+    });
 
-    public IReadOnlyList<ChatMessage> GetForPeer(string peerId)
+    public IReadOnlyList<ChatMessage> GetForPeer(string peerId) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText =
             """
             SELECT id, peer_id, direction, type, body, file_path, file_name, created_utc
@@ -44,30 +44,31 @@ public sealed class MessageHistory
         while (reader.Read())
             list.Add(ReadMessage(reader));
         return list;
-    }
+    });
 
-    public void DeleteMessage(string messageId)
+    public bool DeleteMessage(string messageId, string peerId) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
-        cmd.CommandText = "DELETE FROM messages WHERE id = $id";
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "DELETE FROM messages WHERE id = $id AND peer_id = $peer";
         cmd.Parameters.AddWithValue("$id", messageId);
-        cmd.ExecuteNonQuery();
-    }
+        cmd.Parameters.AddWithValue("$peer", peerId);
+        return cmd.ExecuteNonQuery() != 0;
+    });
 
-    public void ClearAll()
+    public void ClearAll() => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText = "DELETE FROM messages";
         cmd.ExecuteNonQuery();
-    }
+    });
 
-    public void ClearForPeer(string peerId)
+    public void ClearForPeer(string peerId) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText = "DELETE FROM messages WHERE peer_id = $peer";
         cmd.Parameters.AddWithValue("$peer", peerId);
         cmd.ExecuteNonQuery();
-    }
+    });
 
     private static ChatMessage ReadMessage(SqliteDataReader reader) => new()
     {

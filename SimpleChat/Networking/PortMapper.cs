@@ -10,6 +10,7 @@ public sealed class PortMapper : IAsyncDisposable
     public string? ExternalEndpoint { get; private set; }
     public string? StatusMessage { get; private set; }
     public bool IsMapped { get; private set; }
+    public int? PublicPort => IsMapped ? _device?.PublicTcpPort : null;
     public string? ErrorMessage { get; private set; }
 
     public async Task TryMapAsync(int localPort, CancellationToken ct = default)

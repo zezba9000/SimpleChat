@@ -2,9 +2,34 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="SimpleChat.App"
              RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
-
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="RailBrush">#F1F4F7</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelBrush">#FAFBFC</SolidColorBrush>
+                    <SolidColorBrush x:Key="DividerBrush">#D8DFE5</SolidColorBrush>
+                    <SolidColorBrush x:Key="OnlineBrush">#14765B</SolidColorBrush>
+                    <SolidColorBrush x:Key="OfflineBrush">#78828E</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="RailBrush">#20252D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelBrush">#282E36</SolidColorBrush>
+                    <SolidColorBrush x:Key="DividerBrush">#404852</SolidColorBrush>
+                    <SolidColorBrush x:Key="OnlineBrush">#73DAB1</SolidColorBrush>
+                    <SolidColorBrush x:Key="OfflineBrush">#99A3AD</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
     <Application.Styles>
         <Fluent2Theme />
+        <Style Selector="Border.settingsCard">
+            <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="18" />
+        </Style>
     </Application.Styles>
 </Application>

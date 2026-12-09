@@ -1,0 +1,146 @@
+using System.Net;
+using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Microsoft.Data.Sqlite;
+using SimpleChat.Models;
+using SimpleChat.Networking;
+using SimpleChat.Services;
+using SimpleChat.ViewModels;
+
+namespace SimpleChat.Tests;
+
+public class ChatWindowTests
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+        .UseSkia().WithInterFont().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ComposerAndDeletionChoicesWorkFromTheWindow(bool dark)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ChatWindowTests));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        var dir = Directory.CreateTempSubdirectory("SimpleChatUI-");
+        var db = Path.Combine(dir.FullName, "chat.db");
+        try
+        {
+            await session.Dispatch(async () =>
+            {
+                await using var app = new ChatAppService(db);
+                var shell = new MainWindowViewModel(app);
+                var window = new MainWindow
+                {
+                    DataContext = shell,
+                    RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light
+                };
+                shell.AttachWindow(window);
+                window.Show();
+                try
+                {
+                    Assert.Same(shell.Settings, shell.CurrentPage);
+                    // This peer speaks the real protocol on loopback; no router or user profile is used.
+                    using var listener = new TcpListener(IPAddress.Loopback, 0);
+                    listener.Start();
+                    var connect = app.Connections.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, ct);
+                    using var other = await listener.AcceptTcpClientAsync(ct);
+                    var stream = other.GetStream();
+                    var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
+                    var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
+                    await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
+                    {
+                        PeerId = Guid.NewGuid().ToString("N"), DisplayName = "Morgan"
+                    }, cipher, ct);
+                    await connect;
+                    while (shell.CurrentPage is not ChatSessionViewModel { IsConnected: true })
+                        await Task.Delay(10, ct);
+
+                    var chat = (ChatSessionViewModel)shell.CurrentPage;
+                    using var frame = window.CaptureRenderedFrame();
+                    Assert.NotNull(frame);
+                    var composer = window.GetVisualDescendants().OfType<TextBox>().Single(b => b.AcceptsReturn);
+                    Assert.True(composer.Focus());
+                    window.KeyTextInput("First line");
+                    Stroke(window, PhysicalKey.Enter, RawInputModifiers.Shift);
+                    window.KeyTextInput("second line");
+                    Stroke(window, PhysicalKey.Enter);
+                    var sent = Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
+                    Assert.Equal("First line\nsecond line", sent.Text.ReplaceLineEndings("\n"));
+                    while (chat.Messages.Count != 1)
+                        await Task.Delay(10, ct);
+                    Assert.Equal("", chat.ComposerText);
+                    Dispatcher.UIThread.RunJobs();
+
+                    var delete = window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "×"));
+                    Click(window, delete);
+                    var dialog = Assert.Single(window.OwnedWindows);
+                    dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                    window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                    Assert.Empty(window.OwnedWindows);
+                    Assert.Single(app.History.GetForPeer(chat.PeerId));
+
+                    Click(window, delete);
+                    dialog = Assert.Single(window.OwnedWindows);
+                    Click(dialog, dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Delete for everyone")));
+                    var deleted = Assert.IsType<DeleteMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
+                    Assert.Equal(sent.MessageId, deleted.MessageId);
+                    while (chat.Messages.Count != 0)
+                        await Task.Delay(10, ct);
+                    Assert.Empty(app.History.GetForPeer(chat.PeerId));
+
+                    // Incoming messages can still be removed locally after a disconnect.
+                    await MessageFramer.WriteFrameAsync(stream, new TextMessage
+                    {
+                        MessageId = Guid.NewGuid().ToString("N"), CreatedUtc = DateTimeOffset.UtcNow,
+                        Text = "See you tomorrow!"
+                    }, cipher, ct);
+                    other.Close();
+                    while (chat.Messages.Count != 1 || chat.IsConnected)
+                        await Task.Delay(10, ct);
+                    Dispatcher.UIThread.RunJobs();
+                    Click(window, window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "×")));
+                    dialog = Assert.Single(window.OwnedWindows);
+                    var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
+                    Assert.False(buttons.Single(b => Equals(b.Content, "Delete for everyone")).IsEnabled);
+                    Click(dialog, buttons.Single(b => Equals(b.Content, "Delete for me")));
+                    Assert.Empty(app.History.GetForPeer(chat.PeerId));
+                }
+                finally
+                {
+                    window.Close();
+                }
+                return true;
+            }, ct);
+        }
+        finally
+        {
+            using var pool = new SqliteConnection($"Data Source={db}");
+            SqliteConnection.ClearPool(pool);
+            dir.Delete(true);
+        }
+    }
+
+    private static void Stroke(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPressQwerty(key, modifiers);
+        window.KeyReleaseQwerty(key, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Click(Window window, Button button)
+    {
+        window.UpdateLayout();
+        var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+        window.MouseMove(point);
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+}

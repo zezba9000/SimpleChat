@@ -59,7 +59,8 @@ public class SqlitePersistenceTests : IDisposable
 
         Assert.Equal(2, history.GetForPeer("p1").Count);
 
-        history.DeleteMessage("m1");
+        Assert.False(history.DeleteMessage("m1", "another-peer"));
+        Assert.True(history.DeleteMessage("m1", "p1"));
         Assert.Single(history.GetForPeer("p1"));
 
         history.ClearAll();

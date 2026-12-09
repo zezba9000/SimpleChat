@@ -38,15 +38,16 @@ public static class MessageFramer
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    public static async Task<ProtocolMessage?> ReadFrameAsync(NetworkStream stream, AesCipher? cipher, CancellationToken ct)
+    public static async Task<ProtocolMessage?> ReadFrameAsync(NetworkStream stream, AesCipher? cipher, CancellationToken ct,
+        int maxPayloadBytes = int.MaxValue)
     {
         var lengthBuffer = new byte[4];
         if (!await ReadExactAsync(stream, lengthBuffer, ct).ConfigureAwait(false))
             return null;
 
         var length = BinaryPrimitives.ReadInt32BigEndian(lengthBuffer);
-        if (length < 0)
-            throw new InvalidDataException("Negative frame length.");
+        if (length < 0 || length > maxPayloadBytes)
+            throw new InvalidDataException("Invalid frame length.");
 
         var payload = new byte[length];
         if (!await ReadExactAsync(stream, payload, ct).ConfigureAwait(false))

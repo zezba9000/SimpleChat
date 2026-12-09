@@ -5,14 +5,16 @@
         x:DataType="vm:IncomingConnectionViewModel"
         Title="Incoming Connection"
         Width="420"
-        Height="180"
+        SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         CanResize="False">
-  <StackPanel Margin="20" Spacing="16">
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock Text="Connection request" FontSize="20" FontWeight="SemiBold" />
     <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-      <Button Content="Deny" Click="OnDeny" />
-      <Button Content="Accept" Click="OnAccept" IsDefault="True" />
+    <TextBlock Text="Once accepted, this peer can reconnect automatically." Opacity="0.75" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+      <Button Content="Deny" Click="OnDeny" IsCancel="True" />
+      <Button Content="Accept" Classes="accent" Click="OnAccept" />
     </StackPanel>
   </StackPanel>
 </Window>

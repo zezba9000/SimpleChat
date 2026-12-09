@@ -12,9 +12,9 @@ public sealed class LocalIdentityStore
 
     public LocalIdentityStore(AppDatabase db) => _db = db;
 
-    public LocalIdentity GetOrCreate(string? preferredDisplayName = null)
+    public LocalIdentity GetOrCreate(string? preferredDisplayName = null) => _db.WithConnection(db =>
     {
-        using (var cmd = _db.Connection.CreateCommand())
+        using (var cmd = db.CreateCommand())
         {
             cmd.CommandText = "SELECT peer_id, display_name FROM local_identity WHERE id = 1";
             using var reader = cmd.ExecuteReader();
@@ -34,7 +34,7 @@ public sealed class LocalIdentityStore
             DisplayName = preferredDisplayName ?? Environment.UserName
         };
 
-        using var insert = _db.Connection.CreateCommand();
+        using var insert = db.CreateCommand();
         insert.CommandText =
             """
             INSERT INTO local_identity (id, peer_id, display_name)
@@ -44,13 +44,13 @@ public sealed class LocalIdentityStore
         insert.Parameters.AddWithValue("$name", identity.DisplayName);
         insert.ExecuteNonQuery();
         return identity;
-    }
+    });
 
-    public void UpdateDisplayName(string displayName)
+    public void UpdateDisplayName(string displayName) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText = "UPDATE local_identity SET display_name = $name WHERE id = 1";
         cmd.Parameters.AddWithValue("$name", displayName);
         cmd.ExecuteNonQuery();
-    }
+    });
 }

@@ -9,9 +9,11 @@ public sealed class KnownPeerStore
 
     public KnownPeerStore(AppDatabase db) => _db = db;
 
-    public KnownPeer? GetById(string peerId)
+    internal AppDatabase Database => _db;
+
+    public KnownPeer? GetById(string peerId) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText =
             """
             SELECT peer_id, display_name, last_host, last_port, created_utc
@@ -20,13 +22,13 @@ public sealed class KnownPeerStore
         cmd.Parameters.AddWithValue("$id", peerId);
         using var reader = cmd.ExecuteReader();
         return reader.Read() ? ReadPeer(reader) : null;
-    }
+    });
 
     public bool IsKnown(string peerId) => GetById(peerId) is not null;
 
-    public IReadOnlyList<KnownPeer> GetAll()
+    public IReadOnlyList<KnownPeer> GetAll() => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText =
             """
             SELECT peer_id, display_name, last_host, last_port, created_utc
@@ -37,19 +39,19 @@ public sealed class KnownPeerStore
         while (reader.Read())
             list.Add(ReadPeer(reader));
         return list;
-    }
+    });
 
-    public void Upsert(KnownPeer peer)
+    public void Upsert(KnownPeer peer) => _db.WithConnection(db =>
     {
-        using var cmd = _db.Connection.CreateCommand();
+        using var cmd = db.CreateCommand();
         cmd.CommandText =
             """
             INSERT INTO known_peers (peer_id, display_name, last_host, last_port, created_utc)
             VALUES ($id, $name, $host, $port, $created)
             ON CONFLICT(peer_id) DO UPDATE SET
                 display_name = excluded.display_name,
-                last_host = excluded.last_host,
-                last_port = excluded.last_port
+                last_host = COALESCE(excluded.last_host, known_peers.last_host),
+                last_port = COALESCE(excluded.last_port, known_peers.last_port)
             """;
         cmd.Parameters.AddWithValue("$id", peer.PeerId);
         cmd.Parameters.AddWithValue("$name", peer.DisplayName);
@@ -57,7 +59,7 @@ public sealed class KnownPeerStore
         cmd.Parameters.AddWithValue("$port", (object?)peer.LastPort ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$created", peer.CreatedUtc.UtcDateTime.ToString("O"));
         cmd.ExecuteNonQuery();
-    }
+    });
 
     private static KnownPeer ReadPeer(SqliteDataReader reader) => new()
     {

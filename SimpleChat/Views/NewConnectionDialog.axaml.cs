@@ -8,6 +8,7 @@ public partial class NewConnectionDialog : Window
     public NewConnectionDialog()
     {
         InitializeComponent();
+        Opened += (_, _) => EndpointBox.Focus();
     }
 
     private void OnCancel(object? sender, RoutedEventArgs e) => Close(null);

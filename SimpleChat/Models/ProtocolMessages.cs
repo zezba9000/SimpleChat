@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Serialization;
 
 namespace SimpleChat.Models;
@@ -23,6 +24,27 @@ public sealed class AuthHelloMessage : ProtocolMessage
     public required string PeerId { get; init; }
     public required string DisplayName { get; init; }
     public required string SessionKeyBase64 { get; init; }
+    // Older clients omit these. The observed source IP, never a peer-supplied
+    // hostname, is used with the port appropriate for the route.
+    public int? ListenPort { get; init; }
+    public int? PublicPort { get; init; }
+    public string? ExpectedPeerId { get; init; }
+
+    public int? ReconnectPortFor(IPAddress observedAddress)
+    {
+        var address = observedAddress.IsIPv4MappedToIPv6 ? observedAddress.MapToIPv4() : observedAddress;
+        var bytes = address.GetAddressBytes();
+        bool local = IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal ||
+            (bytes.Length == 4 && bytes switch
+            {
+                [10, ..] or [172, >= 16 and <= 31, ..] or [192, 168, ..] => true,
+                [169, 254, ..] or [100, >= 64 and <= 127, ..] => true,
+                _ => false
+            });
+        if (!local && PublicPort is > 0 and <= 65535)
+            return PublicPort;
+        return ListenPort is > 0 and <= 65535 ? ListenPort : null;
+    }
 }
 
 public sealed class AuthAcceptMessage : ProtocolMessage
