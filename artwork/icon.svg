@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>SimpleChat</title>
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="20" y1="13" x2="83" y2="86">
+      <stop stop-color="#6775FA"/>
+      <stop offset=".50" stop-color="#4B52CE"/>
+      <stop offset="1" stop-color="#35378F"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="103" y1="49" x2="65" y2="112">
+      <stop stop-color="#75EAD0"/>
+      <stop offset="1" stop-color="#159D91"/>
+    </linearGradient>
+  </defs>
+  <!-- The gap between the speakers is open to the desktop, not painted white. -->
+  <path fill="url(#mint)" d="M104 42C113 46 118 55 118 68V75C118 84 115 91 110 96L113 110C114 115 111 117 107 114L91 104H69C56 104 45 100 39 91L50 84H68C90 84 104 69 104 48Z"/>
+  <path fill="url(#ink)" d="M43 12H68C87 12 99 24 99 42V48C99 67 86 79 67 79H48L27 94C24 96 21 94 22 90L25 76C15 71 10 62 10 50V43C10 24 22 12 43 12Z"/>
+  <!-- Paired quotation marks are spaced apart to stay legible at taskbar sizes. -->
+  <path fill="#FAFCFF" d="M37 33H46Q50 33 50 37V44C50 50 46 55 39 59C37 60 35 58 36 56L40 49H37Q33 49 33 45V37Q33 33 37 33ZM61 33H70Q74 33 74 37V44C74 50 70 55 63 59C61 60 59 58 60 56L64 49H61Q57 49 57 45V37Q57 33 61 33Z"/>
+</svg>
