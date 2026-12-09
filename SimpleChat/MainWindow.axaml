@@ -8,10 +8,12 @@
         x:Class="SimpleChat.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="SimpleChat"
+        Icon="/Assets/icon.ico"
         Width="1000"
         Height="680"
         MinWidth="720"
-        MinHeight="480">
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen">
   <DockPanel>
     <Border DockPanel.Dock="Bottom"
             Padding="10,6"
