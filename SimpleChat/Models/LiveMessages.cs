@@ -27,6 +27,9 @@ public sealed class LiveSignalMessage : LiveMessage
     public required LiveKind Kind { get; init; }
     public required LiveSignal Signal { get; init; }
     public Guid ControlId { get; init; }
+    // Optional on a voice End. Never send endpoint names, IDs, or Windows error text to a peer.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AudioDeviceFailed { get; init; }
 }
 
 public sealed class ScreenDataMessage : LiveMessage

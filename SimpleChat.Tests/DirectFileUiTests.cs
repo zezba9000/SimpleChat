@@ -323,7 +323,7 @@ public class DirectFileUiTests
         {
             await session.Dispatch(async () =>
             {
-                await using var app = new ChatAppService(db, enablePortMapping: false, enableLanDiscovery: false);
+                await using var app = new ChatAppService(db, false, false, null, new HeadlessVoicePlatform());
                 app.Peers.Upsert(new KnownPeer { PeerId = "morgan", DisplayName = "Morgan" });
                 var shell = new MainWindowViewModel(app, playSound ?? ((_, _) => Task.CompletedTask));
                 var window = new MainWindow { DataContext = shell };

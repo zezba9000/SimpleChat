@@ -11,11 +11,16 @@ public partial class SettingsViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
 
-    public SettingsViewModel(ChatAppService app)
+    public SettingsViewModel(ChatAppService app) : this(app, app.VoiceSettings) { }
+
+    internal SettingsViewModel(ChatAppService app, IVoiceSettings voice)
     {
         _app = app;
+        Voice = new VoiceSettingsViewModel(voice);
         Refresh();
     }
+
+    public VoiceSettingsViewModel Voice { get; }
 
     [ObservableProperty]
     private string _displayedEndpoint = string.Empty;

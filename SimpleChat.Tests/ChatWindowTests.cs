@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Logging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -35,7 +36,7 @@ public class ChatWindowTests
         {
             await session.Dispatch(async () =>
             {
-                await using var app = new ChatAppService(db);
+                await using var app = new ChatAppService(db, true, true, null, new HeadlessVoicePlatform());
                 var shell = new MainWindowViewModel(app, (_, _) => Task.CompletedTask);
                 var window = new MainWindow
                 {
@@ -117,6 +118,24 @@ public class ChatWindowTests
                     Assert.Empty(app.History.GetForPeer(chat.PeerId));
 
                     await AssertOfflineSubmitAndReconnectAsync(app, chat, window, composer, listener, ct);
+                    var previous = Logger.Sink;
+                    var bindings = new BindingWarnings();
+                    Logger.Sink = bindings;
+                    try
+                    {
+                        chat.DisplayName = "Morgan (renamed)";
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+                            b => b.Classes.Contains("caption") && b.IsEffectivelyVisible && b.Text == chat.DisplayName);
+                        Click(window, window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Settings")));
+                        Assert.Same(shell.Settings, shell.CurrentPage);
+                        window.UpdateLayout();
+                        shell.SelectedPeer = shell.Peers.Single();
+                        window.UpdateLayout();
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.Empty(bindings.Messages);
+                    }
+                    finally { Logger.Sink = previous; }
                 }
                 finally
                 {
@@ -182,6 +201,16 @@ public class ChatWindowTests
         var order = new[] { "earlier-id", "later-id", queued.Id };
         Assert.Equal(order, chat.Messages.Select(m => m.Id));
         Assert.Equal(order, app.History.GetForPeer(chat.PeerId).Select(m => m.Id));
+    }
+
+    private sealed class BindingWarnings : ILogSink
+    {
+        public readonly List<string> Messages = [];
+        public bool IsEnabled(LogEventLevel level, string area) => area == LogArea.Binding && level >= LogEventLevel.Warning;
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate) =>
+            Messages.Add(messageTemplate);
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate, params object?[] values) =>
+            Messages.Add($"{messageTemplate}: {string.Join(" | ", values)}");
     }
 
     private static void Stroke(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)

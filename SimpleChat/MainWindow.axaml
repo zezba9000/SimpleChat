@@ -86,7 +86,8 @@
         </ScrollViewer>
         <TextBlock Text="{Binding DirectFileStatus}" IsVisible="{Binding HasDirectFileStatus}" TextTrimming="CharacterEllipsis"
                    ToolTip.Tip="{Binding DirectFileStatus}" AutomationProperties.LiveSetting="Polite" />
-        <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding StatusText}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding StatusText}" AutomationProperties.LiveSetting="Polite" />
       </StackPanel>
     </Border>
   </Grid>

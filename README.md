@@ -94,11 +94,17 @@ Connect two Windows peers running a version with live media support. Open **Live
 
 - **Share my screen** offers a live view of your primary monitor. The other person can accept or decline. Sharing starts view-only and does not turn on either microphone.
 - For keyboard and mouse control, the viewer chooses **Request control**. The person sharing must grant this separately and can revoke it while continuing to share. Once allowed, click inside the image to control it; **Esc** releases control. Input is limited to the normal Windows desktop; secure prompts and elevated apps are not supported.
-- **Start voice call** invites the other person to a two-way call using the default Windows communications microphone and playback device. It works without a screen share. If you use both, you can hang up or stop sharing without ending the other session. A headset helps avoid speaker echo.
+- **Start voice call** invites the other person to a two-way call using the microphone and speakers selected in **Settings**. The initial choice follows the Windows *communications* defaults, which can differ from the devices playing music or videos. Voice works without a screen share. If you use both, you can hang up or stop sharing without ending the other session.
 
 The activity bar stays visible when you switch chats or open Settings. Use it to stop sharing, revoke control, return to the viewer, or end a call.
 
 Live sessions use the existing peer connection; no extra port, relay, or account is required. Audio, screen frames, and input are not saved to chat history or the offline outbox. Disconnecting ends the sessions and discards control permission. Chat and file transfers remain available with older clients and on Linux and macOS.
+
+**If a call is silent:** Open **Settings** on each PC. Choose the microphone you speak into and the headphones or speakers you listen through. Run the microphone test and speak: the level should move. Then run the speaker test and listen for the tone. These checks are local and do not require a peer.
+
+- If Alice cannot hear Bob, check **Bob’s microphone** and **Alice’s speakers** first. A moving meter on Alice’s PC does not test Bob’s microphone.
+- If the microphone test stays silent, check the device’s mute switch, input volume, and Windows **Settings → Privacy & security → Microphone → Let desktop apps access your microphone**. If the tone is silent, check the selected output and the Windows volume mixer.
+- After plugging in a headset, refresh the device list. Choices are saved on this PC and take effect on the **next call**; end and restart an existing call. An explicitly selected device is not silently replaced with another microphone or speaker if it disappears.
 
 ## Data & privacy
 

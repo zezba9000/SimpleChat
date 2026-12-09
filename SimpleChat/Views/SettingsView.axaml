@@ -20,6 +20,43 @@
           <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
         </StackPanel>
       </Border>
+      <Border Classes="settingsCard" IsVisible="{Binding Voice.IsSupported}" x:Name="VoiceCard">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Voice calls" FontWeight="SemiBold" FontSize="17" />
+          <TextBlock Text="Device changes apply to your next call. Tests run only on this computer."
+                     TextWrapping="Wrap" Opacity="0.75" />
+          <TextBlock Text="Microphone" FontWeight="SemiBold" Margin="0,6,0,0" />
+          <ComboBox x:Name="InputSelector" AutomationProperties.Name="Voice call microphone"
+                    HorizontalAlignment="Stretch" IsEnabled="{Binding Voice.CanChoose}"
+                    ItemsSource="{Binding Voice.Inputs}" SelectedItem="{Binding Voice.SelectedInput, Mode=OneWay}"
+                    SelectionChanged="OnDeviceSelected" />
+          <Button Content="Test microphone" Command="{Binding Voice.TestMicrophoneCommand}"
+                  IsEnabled="{Binding Voice.CanTestMicrophone}" />
+          <ProgressBar AutomationProperties.Name="Local microphone level" Minimum="0" Maximum="1"
+                       Value="{Binding Voice.MicrophoneLevel, Mode=OneWay}" />
+          <TextBlock Text="{Binding Voice.MicrophoneStatus}"
+                     IsVisible="{Binding Voice.MicrophoneStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Text="Speakers" FontWeight="SemiBold" Margin="0,6,0,0" />
+          <ComboBox x:Name="OutputSelector" AutomationProperties.Name="Voice call speakers"
+                    HorizontalAlignment="Stretch" IsEnabled="{Binding Voice.CanChoose}"
+                    ItemsSource="{Binding Voice.Outputs}" SelectedItem="{Binding Voice.SelectedOutput, Mode=OneWay}"
+                    SelectionChanged="OnDeviceSelected" />
+          <Button Content="Play test tone" Command="{Binding Voice.TestSpeakersCommand}"
+                  IsEnabled="{Binding Voice.CanTestSpeakers}" />
+          <TextBlock Text="{Binding Voice.SpeakerStatus}"
+                     IsVisible="{Binding Voice.SpeakerStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <WrapPanel Orientation="Horizontal">
+            <Button Content="Refresh devices" Command="{Binding Voice.RefreshCommand}"
+                    IsEnabled="{Binding Voice.CanRefresh}" Margin="0,0,8,0" />
+            <Button Content="Stop test" IsVisible="{Binding Voice.Testing}" Command="{Binding Voice.StopTestCommand}" />
+          </WrapPanel>
+          <TextBlock Text="{Binding Voice.DeviceStatus}"
+                     IsVisible="{Binding Voice.DeviceStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </Border>
       <Border Classes="settingsCard">
         <StackPanel Spacing="6">
           <TextBlock Text="Local identity" FontWeight="SemiBold" FontSize="17" />

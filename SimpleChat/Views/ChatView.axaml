@@ -66,10 +66,7 @@
               <Border Classes="message" Classes.outbound="{Binding IsOutbound}" Margin="0,4">
                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
                   <WrapPanel Margin="0,6,0,2">
-                    <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold"
-                               IsVisible="{Binding IsOutbound}" Text="You" />
-                    <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold"
-                               IsVisible="{Binding !IsOutbound}" Text="{Binding $parent[UserControl].((vm:ChatSessionViewModel)DataContext).DisplayName}"
+                    <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold" Text="{Binding SenderName}"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Classes="caption" Text="{Binding Timestamp}" />
                     <TextBlock Classes="caption" Margin="8,0,0,0" Text="Queued" FontWeight="SemiBold"

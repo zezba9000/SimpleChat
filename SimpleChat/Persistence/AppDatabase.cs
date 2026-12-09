@@ -149,6 +149,12 @@ public sealed class AppDatabase : IDisposable
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 port INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS voice_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                input_id TEXT,
+                output_id TEXT
+            );
             """;
         cmd.ExecuteNonQuery();
 

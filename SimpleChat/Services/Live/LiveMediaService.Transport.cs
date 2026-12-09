@@ -23,7 +23,7 @@ public sealed partial class LiveMediaService
         QueueSignalLocked(s.Link, s.Id, s.Kind, signal, controlId, wait);
 
     private Task QueueSignalLocked(Link link, Guid id, LiveKind kind, LiveSignal signal,
-        Guid controlId = default, bool wait = false)
+        Guid controlId = default, bool wait = false, bool audioDeviceFailed = false)
     {
         if (!Usable(link)) return Task.CompletedTask;
         if (link.Signals.Count >= 64)
@@ -47,13 +47,14 @@ public sealed partial class LiveMediaService
             return Task.CompletedTask;
         }
         var written = wait ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
-        link.Signals.Enqueue(new(Signal(id, kind, signal, controlId), written));
+        link.Signals.Enqueue(new(Signal(id, kind, signal, controlId, audioDeviceFailed), written));
         link.Wake();
         return written?.Task ?? Task.CompletedTask;
     }
 
-    private static LiveSignalMessage Signal(Guid id, LiveKind kind, LiveSignal signal, Guid controlId = default) =>
-        new() { Kind = kind, Signal = signal, SessionId = id, ControlId = controlId };
+    private static LiveSignalMessage Signal(Guid id, LiveKind kind, LiveSignal signal, Guid controlId = default,
+        bool audioDeviceFailed = false) =>
+        new() { Kind = kind, Signal = signal, SessionId = id, ControlId = controlId, AudioDeviceFailed = audioDeviceFailed };
 
     private async Task WriteLoopAsync(Link link)
     {

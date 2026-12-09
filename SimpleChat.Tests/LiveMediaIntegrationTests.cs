@@ -117,7 +117,15 @@ public sealed class LiveMediaIntegrationTests : IDisposable
         await b.LiveMedia.StartAsync(aid, LiveKind.Voice).WaitAsync(Ct);
         await Until(() => host.Voice?.Failed != null && guest.Voice?.Failed != null);
 
-        host.Voice!.Failed!("Microphone unplugged");
+        var localError = Gate<string>();
+        var remoteError = Gate<string>();
+        a.LiveMedia.Notice += (_, text) => localError.TrySetResult(text);
+        b.LiveMedia.Notice += (_, text) => remoteError.TrySetResult(text);
+        host.Voice!.Failed!("Private endpoint name: microphone unplugged");
+        Assert.Contains("Private endpoint name", await localError.Task.WaitAsync(Ct));
+        var notice = await remoteError.Task.WaitAsync(Ct);
+        Assert.Contains("other person's audio", notice);
+        Assert.DoesNotContain("Private endpoint name", notice);
         await Until(() => a.LiveMedia.State(bid, LiveKind.Voice).Phase == LivePhase.Idle &&
             b.LiveMedia.State(aid, LiveKind.Voice).Phase == LivePhase.Idle &&
             host.Voice.Disposed && guest.Voice!.Disposed);

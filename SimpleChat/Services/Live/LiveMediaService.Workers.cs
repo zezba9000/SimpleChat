@@ -213,7 +213,7 @@ public sealed partial class LiveMediaService
         lock (_gate)
         {
             if (!ActiveLocked(s)) return;
-            SignalLocked(s, LiveSignal.End);
+            QueueSignalLocked(s.Link, s.Id, s.Kind, LiveSignal.End, audioDeviceFailed: s.Kind == LiveKind.Voice);
             EndLocked(s);
         }
         Inform(s.Link.Id, $"{(s.Kind == LiveKind.Screen ? "Screen sharing" : "Voice call")} stopped: {message}");

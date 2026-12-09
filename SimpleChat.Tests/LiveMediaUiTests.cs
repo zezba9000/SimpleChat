@@ -232,7 +232,7 @@ public class LiveMediaUiTests
         {
             await ui.Dispatch(async () =>
             {
-                await using var app = new ChatAppService(db, false, false);
+                await using var app = new ChatAppService(db, false, false, null, new HeadlessVoicePlatform());
                 app.Peers.Upsert(new KnownPeer { PeerId = "morgan", DisplayName = "Morgan" });
                 var media = new Media();
                 var shell = new MainWindowViewModel(app, (_, _) => Task.CompletedTask, media);

@@ -178,7 +178,7 @@ public class DeleteChatUiTests
         {
             await session.Dispatch(async () =>
             {
-                await using var app = new ChatAppService(db, enablePortMapping: false, enableLanDiscovery: false);
+                await using var app = new ChatAppService(db, false, false, null, new HeadlessVoicePlatform());
                 app.Peers.Upsert(new KnownPeer { PeerId = "morgan", DisplayName = "Morgan" });
                 if (withOtherPeer)
                     app.Peers.Upsert(new KnownPeer { PeerId = "riley", DisplayName = "Riley" });

@@ -199,7 +199,10 @@ public sealed partial class LiveMediaService
             else
                 changed = ReceiveDataLocked(link, message);
         }
-        if (changed) NotifyChanged(id);
+        if (!changed) return;
+        if (message is LiveSignalMessage { Kind: LiveKind.Voice, Signal: LiveSignal.End, AudioDeviceFailed: true })
+            Inform(id, "The other person's audio device failed. Ask them to test their microphone and speakers in Settings.");
+        NotifyChanged(id);
     }
 
     private bool ReceiveSignalLocked(Link link, LiveSignalMessage m)

@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using System.Threading.Channels;
-using NAudio.CoreAudioApi;
 using NAudio.Utils;
 using NAudio.Wave;
 using SimpleChat.Models;
@@ -10,9 +8,6 @@ namespace SimpleChat.Services;
 
 internal sealed class WindowsVoiceDevice(Func<IVoiceAudioStream> createStream) : ILiveVoiceDevice
 {
-    public WindowsVoiceDevice() : this(() => OperatingSystem.IsWindows()
-        ? new WasapiVoiceStream() : throw new PlatformNotSupportedException("Voice calls require Windows.")) { }
-
     private readonly Lock _lifetime = new();
     private readonly VoicePlaybackBuffer _playback = new();
     // Neither the native capture thread nor the socket reader should have to wait for the other end.
@@ -122,7 +117,7 @@ internal sealed class VoicePlaybackBuffer : IWaveProvider
     internal const int CapacityBytes = 4 * LiveLimits.VoiceFrameBytes;
     private readonly Lock _gate = new();
     private CircularBuffer? _buffer = new(CapacityBytes);
-    public WaveFormat WaveFormat { get; } = new(LiveLimits.VoiceSampleRate, 16, 1);
+    public WaveFormat WaveFormat => WindowsVoicePlatform.PcmFormat;
 
     public void Enqueue(ReadOnlySpan<byte> frame)
     {
@@ -153,41 +148,21 @@ internal interface IVoiceAudioStream : IDisposable
     void Start(IWaveProvider playback, Action<ReadOnlySpan<byte>> capture, Action<string> stopped);
 }
 
-[SupportedOSPlatform("windows")]
-internal sealed class WasapiVoiceStream : IVoiceAudioStream
+internal sealed class WasapiVoiceStream(IVoiceEndpointStreams endpoints, VoiceSelection selection) : IVoiceAudioStream
 {
-    private readonly Stack<IDisposable> _resources = new();
+    private IDisposable? _microphone, _speakers;
 
     public void Start(IWaveProvider playback, Action<ReadOnlySpan<byte>> capture, Action<string> stopped)
     {
-        using var devices = new MMDeviceEnumerator();
-        var speakers = Own(devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Communications));
-        var microphone = Own(devices.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications));
-        var player = Own(new WasapiPlayerBuilder().WithDevice(speakers).WithSharedMode()
-            .WithCategory(AudioStreamCategory.Communications).WithLatency(40).Build());
-        var recorder = Own(new WasapiRecorderBuilder().WithDevice(microphone).WithSharedMode()
-            .WithCommunicationsMode().WithFormat(playback.WaveFormat).WithBufferLength(20).Build());
-        player.PlaybackStopped += (_, e) => stopped(e.Exception?.Message ?? "The speaker stopped.");
-        recorder.RecordingStopped += (_, e) => stopped(e.Exception?.Message ?? "The microphone stopped.");
-        recorder.DataAvailable += (data, _, _, _) => capture(data);
-        player.Init(playback);
-        player.Play();
-        recorder.StartRecording();
-    }
-
-    private T Own<T>(T resource) where T : IDisposable
-    {
-        _resources.Push(resource);
-        return resource;
+        _speakers = endpoints.OpenPlayback(selection.OutputId, playback,
+            ex => stopped(ex?.Message ?? "The speakers stopped."), CancellationToken.None);
+        _microphone = endpoints.OpenCapture(selection.InputId, capture,
+            ex => stopped(ex?.Message ?? "The microphone stopped."), CancellationToken.None);
     }
 
     public void Dispose()
     {
-        // Also unwinds partial startup, e.g. the speaker opened but microphone access was denied.
-        while (_resources.TryPop(out var resource))
-        {
-            try { resource.Dispose(); }
-            catch (Exception ex) { Trace.TraceWarning("WASAPI resource shutdown: {0}", ex.Message); }
-        }
+        try { _microphone?.Dispose(); }
+        finally { _speakers?.Dispose(); }
     }
 }

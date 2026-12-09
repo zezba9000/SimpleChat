@@ -22,11 +22,10 @@ internal interface ILiveVoiceDevice : IDisposable
     void Play(byte[] pcm);
 }
 
-internal sealed class DesktopLiveMediaDevices : ILiveMediaDevices
+internal sealed class DesktopLiveMediaDevices(VoiceSettings voice) : ILiveMediaDevices
 {
-    public bool IsSupported => OperatingSystem.IsWindows();
+    public bool IsSupported => voice.IsSupported;
     public ILiveScreenDevice CreateScreen() => OperatingSystem.IsWindows()
         ? new WindowsScreenDevice() : throw new PlatformNotSupportedException("Screen sharing requires Windows.");
-    public ILiveVoiceDevice CreateVoice() => OperatingSystem.IsWindows()
-        ? new WindowsVoiceDevice() : throw new PlatformNotSupportedException("Voice calls require Windows.");
+    public ILiveVoiceDevice CreateVoice() => voice.CreateVoice();
 }

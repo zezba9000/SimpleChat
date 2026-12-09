@@ -36,7 +36,7 @@ public partial class ChatSessionViewModel : ViewModelBase
         _app.MessageSent += OnMessageSent;
         _app.MessageDeleted += OnMessageDeleted;
         foreach (var message in _app.History.GetForPeer(peer.PeerId))
-            Messages.Add(new ChatMessageViewModel(message));
+            Messages.Add(new ChatMessageViewModel(message, DisplayName));
         IsConnected = _app.Connections.GetConnection(peer.PeerId)?.IsConnected == true;
     }
 
@@ -45,6 +45,11 @@ public partial class ChatSessionViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _displayName;
+
+    partial void OnDisplayNameChanged(string value)
+    {
+        foreach (var message in Messages) message.UpdatePeerName(value);
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendTextCommand))]
@@ -97,7 +102,7 @@ public partial class ChatSessionViewModel : ViewModelBase
                     if (cmp < 0 || (cmp == 0 && string.CompareOrdinal(other.Id, stored.Id) < 0)) lo = mid + 1;
                     else hi = mid;
                 }
-                Messages.Insert(lo, new ChatMessageViewModel(stored));
+                Messages.Insert(lo, new ChatMessageViewModel(stored, DisplayName));
             }
         });
     }

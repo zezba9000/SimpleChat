@@ -8,10 +8,14 @@ namespace SimpleChat.ViewModels;
 public partial class ChatMessageViewModel : ViewModelBase
 {
     private const int CollapseThreshold = 400;
+    private string _senderName;
 
-    public ChatMessageViewModel(ChatMessage message)
+    public ChatMessageViewModel(ChatMessage message) : this(message, message.PeerId) { }
+
+    internal ChatMessageViewModel(ChatMessage message, string peerName)
     {
         Message = message;
+        _senderName = IsOutbound ? "You" : peerName;
         IsLongText = message.Type == ChatMessageType.Text
                      && message.Body is not null
                      && message.Body.Length > CollapseThreshold;
@@ -21,6 +25,7 @@ public partial class ChatMessageViewModel : ViewModelBase
 
     public ChatMessage Message { get; }
     public string Id => Message.Id;
+    public string SenderName => _senderName;
     public bool IsOutbound => Message.Direction == MessageDirection.Outbound;
     public bool IsText => Message.Type == ChatMessageType.Text;
     public bool IsImage => Message.Type == ChatMessageType.Image;
@@ -35,6 +40,11 @@ public partial class ChatMessageViewModel : ViewModelBase
     public bool IsLongText { get; }
     public Bitmap? Image { get; }
     public bool HasImagePreview => Image is not null;
+
+    internal void UpdatePeerName(string name)
+    {
+        if (!IsOutbound) SetProperty(ref _senderName, name, nameof(SenderName));
+    }
 
     internal void MarkSent()
     {

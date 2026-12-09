@@ -16,14 +16,18 @@ public sealed class ChatAppService : IAsyncDisposable
     private readonly object _queueGate = new();
     private readonly Dictionary<string, CancellationTokenSource> _chatLifetimes = new();
     private readonly string _filesDirectory;
+    private readonly VoiceSettings _voiceSettings;
 
     public ChatAppService(string? databasePath = null, bool enablePortMapping = true, bool enableLanDiscovery = true)
-        : this(databasePath, enablePortMapping, enableLanDiscovery, new DesktopLiveMediaDevices()) { }
+        : this(databasePath, enablePortMapping, enableLanDiscovery, null) { }
 
-    internal ChatAppService(string? databasePath, bool enablePortMapping, bool enableLanDiscovery, ILiveMediaDevices devices)
+    internal ChatAppService(string? databasePath, bool enablePortMapping, bool enableLanDiscovery,
+        ILiveMediaDevices? devices, IVoicePlatform? voicePlatform = null)
     {
         var dbPath = databasePath ?? AppDatabase.DefaultDatabasePath;
         _db = new AppDatabase(dbPath);
+        _voiceSettings = new VoiceSettings(_db, voicePlatform ?? new WindowsVoicePlatform());
+        devices ??= new DesktopLiveMediaDevices(_voiceSettings);
         Peers = new KnownPeerStore(_db);
         History = new MessageHistory(_db);
         Identity = new LocalIdentityStore(_db).GetOrCreate();
@@ -74,6 +78,7 @@ public sealed class ChatAppService : IAsyncDisposable
     public MessageHistory History { get; }
     public ConnectionManager Connections { get; }
     public LiveMediaService LiveMedia { get; }
+    internal IVoiceSettings VoiceSettings => _voiceSettings;
 
     public event EventHandler<IncomingConnectionRequest>? IncomingConnection;
     public event EventHandler<PeerConnection>? PeerConnected;
@@ -479,6 +484,7 @@ public sealed class ChatAppService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await _voiceSettings.DisposeAsync().ConfigureAwait(false);
         await Connections.DisposeAsync().ConfigureAwait(false);
         await LiveMedia.ShutdownAsync().ConfigureAwait(false);
         await Task.WhenAll(_direct.Values.Select(s => s.StopAsync())).ConfigureAwait(false);
