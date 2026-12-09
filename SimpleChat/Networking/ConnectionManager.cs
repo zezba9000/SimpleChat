@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using SimpleChat.Models;
 using SimpleChat.Persistence;
@@ -31,10 +32,36 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     public PortMapper PortMapper => _portMapper;
     public int LocalPort => _localPort;
-    public string? ShareEndpoint =>
-        _portMapper.IsMapped
-            ? _portMapper.ExternalEndpoint
-            : _localPort > 0 ? $"127.0.0.1:{_localPort}" : null;
+
+    /// <summary>Public/NAT-mapped endpoint when available; otherwise null.</summary>
+    public string? ExternalEndpoint => _portMapper.IsMapped ? _portMapper.ExternalEndpoint : null;
+
+    /// <summary>LAN IP and listen port for local / same-network sharing.</summary>
+    public string? LocalEndpoint =>
+        _localPort > 0 ? $"{ResolveLocalIPv4()}:{_localPort}" : null;
+
+    /// <summary>Preferred shareable endpoint (external if mapped, else local).</summary>
+    public string? ShareEndpoint => ExternalEndpoint ?? LocalEndpoint;
+
+    private static string ResolveLocalIPv4()
+    {
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up)
+                continue;
+            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                continue;
+
+            foreach (var address in nic.GetIPProperties().UnicastAddresses)
+            {
+                if (address.Address.AddressFamily == AddressFamily.InterNetwork
+                    && !IPAddress.IsLoopback(address.Address))
+                    return address.Address.ToString();
+            }
+        }
+
+        return "127.0.0.1";
+    }
 
     public event EventHandler<IncomingConnectionRequest>? IncomingConnection;
     public event EventHandler<PeerConnection>? PeerConnected;

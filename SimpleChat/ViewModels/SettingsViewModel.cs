@@ -18,7 +18,10 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     [ObservableProperty]
-    private string _externalEndpoint = string.Empty;
+    private string _displayedEndpoint = string.Empty;
+
+    [ObservableProperty]
+    private bool _showLocalEndpoint;
 
     [ObservableProperty]
     private string _statusMessage = string.Empty;
@@ -29,17 +32,34 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _localPeerId = string.Empty;
 
+    partial void OnShowLocalEndpointChanged(bool value) => UpdateDisplayedEndpoint();
+
     public void Refresh()
     {
-        ExternalEndpoint = _app.Connections.ShareEndpoint
-                           ?? (_app.Connections.LocalPort > 0
-                               ? $"127.0.0.1:{_app.Connections.LocalPort}"
-                               : "Starting…");
+        UpdateDisplayedEndpoint();
         StatusMessage = _app.Connections.PortMapper.ErrorMessage is { } err
             ? $"{_app.Connections.PortMapper.StatusMessage}\nError: {err}"
             : (_app.Connections.PortMapper.StatusMessage ?? "Waiting for listener…");
         DisplayName = _app.Identity.DisplayName;
         LocalPeerId = _app.Identity.PeerId;
+    }
+
+    private void UpdateDisplayedEndpoint()
+    {
+        if (ShowLocalEndpoint)
+        {
+            DisplayedEndpoint = _app.Connections.LocalEndpoint
+                                ?? (_app.Connections.LocalPort > 0
+                                    ? $"127.0.0.1:{_app.Connections.LocalPort}"
+                                    : "Starting…");
+            return;
+        }
+
+        DisplayedEndpoint = _app.Connections.ExternalEndpoint
+                            ?? _app.Connections.ShareEndpoint
+                            ?? (_app.Connections.LocalPort > 0
+                                ? $"127.0.0.1:{_app.Connections.LocalPort}"
+                                : "Starting…");
     }
 
     [RelayCommand]
@@ -48,7 +68,7 @@ public partial class SettingsViewModel : ViewModelBase
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
             && desktop.MainWindow?.Clipboard is { } clipboard)
         {
-            await clipboard.SetTextAsync(ExternalEndpoint);
+            await clipboard.SetTextAsync(DisplayedEndpoint);
         }
     }
 }
