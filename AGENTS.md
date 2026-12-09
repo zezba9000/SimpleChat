@@ -99,7 +99,7 @@ dotnet restore
 dotnet build
 
 # Run
-dotnet run --project SimpleChat.App
+dotnet run --project SimpleChat
 ```
 
 Update the project path above once the solution structure is finalized.

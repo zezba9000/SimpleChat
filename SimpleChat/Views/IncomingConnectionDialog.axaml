@@ -1,0 +1,18 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        x:Class="SimpleChat.Views.IncomingConnectionDialog"
+        x:DataType="vm:IncomingConnectionViewModel"
+        Title="Incoming Connection"
+        Width="420"
+        Height="180"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False">
+  <StackPanel Margin="20" Spacing="16">
+    <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Deny" Click="OnDeny" />
+      <Button Content="Accept" Click="OnAccept" IsDefault="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>

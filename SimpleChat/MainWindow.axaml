@@ -1,9 +1,61 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        xmlns:views="using:SimpleChat.Views"
+        xmlns:models="using:SimpleChat.Models"
+        mc:Ignorable="d" xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="SimpleChat.MainWindow"
-        Title="SimpleChat">
-    Welcome to Avalonia!
+        x:DataType="vm:MainWindowViewModel"
+        Title="SimpleChat"
+        Width="1000"
+        Height="680"
+        MinWidth="720"
+        MinHeight="480">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom"
+            Padding="10,6"
+            BorderThickness="0,1,0,0">
+      <TextBlock Text="{Binding StatusText}" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+    </Border>
+
+    <Grid ColumnDefinitions="240,*">
+      <DockPanel Grid.Column="0" Margin="8">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+          <TextBlock Text="SimpleChat" FontSize="18" FontWeight="SemiBold" />
+          <Button Content="New Connection" Command="{Binding NewConnectionCommand}" HorizontalAlignment="Stretch" />
+          <Button Content="Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Stretch" />
+        </StackPanel>
+
+        <TextBlock DockPanel.Dock="Top" Text="Peers" Opacity="0.7" Margin="0,8,0,4" />
+        <ListBox ItemsSource="{Binding Peers}"
+                 SelectedItem="{Binding SelectedPeer}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:KnownPeer">
+              <StackPanel>
+                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding PeerId}"
+                           FontSize="11"
+                           Opacity="0.6"
+                           FontFamily="Consolas,Menlo,monospace" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <Border Grid.Column="1" BorderThickness="1,0,0,0">
+        <ContentControl Content="{Binding CurrentPage}">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:SettingsViewModel">
+              <views:SettingsView />
+            </DataTemplate>
+            <DataTemplate DataType="vm:ChatSessionViewModel">
+              <views:ChatView />
+            </DataTemplate>
+          </ContentControl.DataTemplates>
+        </ContentControl>
+      </Border>
+    </Grid>
+  </DockPanel>
 </Window>

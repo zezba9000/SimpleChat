@@ -1,0 +1,80 @@
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SimpleChat.Models;
+
+namespace SimpleChat.ViewModels;
+
+public partial class ChatMessageViewModel : ViewModelBase
+{
+    private const int CollapseThreshold = 400;
+
+    public ChatMessageViewModel(ChatMessage message)
+    {
+        Message = message;
+        IsLongText = message.Type == ChatMessageType.Text
+                     && message.Body is not null
+                     && message.Body.Length > CollapseThreshold;
+        IsExpanded = !IsLongText;
+        Image = TryLoadImage(message);
+    }
+
+    public ChatMessage Message { get; }
+    public string Id => Message.Id;
+    public bool IsOutbound => Message.Direction == MessageDirection.Outbound;
+    public bool IsText => Message.Type == ChatMessageType.Text;
+    public bool IsImage => Message.Type == ChatMessageType.Image;
+    public bool IsFile => Message.Type == ChatMessageType.File;
+    public string? Text => Message.Body;
+    public string? FileName => Message.FileName ?? Message.Body;
+    public string? FilePath => Message.FilePath;
+    public string Timestamp => Message.CreatedUtc.ToLocalTime().ToString("g");
+    public bool IsLongText { get; }
+    public Bitmap? Image { get; }
+
+    private static Bitmap? TryLoadImage(ChatMessage message)
+    {
+        if (message.Type != ChatMessageType.Image || message.Body is null)
+            return null;
+
+        try
+        {
+            const string marker = ";base64,";
+            var idx = message.Body.IndexOf(marker, StringComparison.Ordinal);
+            if (idx < 0)
+                return null;
+            var bytes = Convert.FromBase64String(message.Body[(idx + marker.Length)..]);
+            using var ms = new MemoryStream(bytes);
+            return new Bitmap(ms);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [ObservableProperty]
+    private bool _isExpanded;
+
+    public string PreviewText
+    {
+        get
+        {
+            if (Text is null)
+                return string.Empty;
+            if (IsExpanded || !IsLongText)
+                return Text;
+            return Text[..CollapseThreshold] + "…";
+        }
+    }
+
+    public string ExpandLabel => IsExpanded ? "Collapse" : "Expand";
+
+    [RelayCommand]
+    private void ToggleExpand()
+    {
+        IsExpanded = !IsExpanded;
+        OnPropertyChanged(nameof(PreviewText));
+        OnPropertyChanged(nameof(ExpandLabel));
+    }
+}

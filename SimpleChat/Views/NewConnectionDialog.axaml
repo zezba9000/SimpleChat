@@ -1,0 +1,18 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SimpleChat.Views.NewConnectionDialog"
+        Title="New Connection"
+        Width="420"
+        Height="180"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False">
+  <StackPanel Margin="20" Spacing="12">
+    <TextBlock Text="Enter peer endpoint (IP:Port)" />
+    <TextBox x:Name="EndpointBox"
+             MinHeight="32" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Cancel" Click="OnCancel" />
+      <Button Content="Connect" Click="OnConnect" IsDefault="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>
