@@ -7,13 +7,13 @@
              DragDrop.AllowDrop="True">
   <UserControl.Styles>
     <Style Selector="Border.message">
-      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
       <Setter Property="MaxWidth" Value="720" />
       <Setter Property="Padding" Value="14,4,4,10" />
       <Setter Property="Background" Value="{DynamicResource ReceivedBubbleBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10,10,2,10" />
+      <Setter Property="CornerRadius" Value="10,10,10,2" />
     </Style>
     <Style Selector="Border.message.outbound">
       <Setter Property="Background" Value="{DynamicResource SentBubbleBrush}" />

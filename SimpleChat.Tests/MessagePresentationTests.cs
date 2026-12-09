@@ -23,7 +23,7 @@ public class MessagePresentationTests
     [Theory]
     [InlineData(false, RawInputModifiers.Control)]
     [InlineData(true, RawInputModifiers.Meta)]
-    public async Task HistoryBubblesShareRightEdgeAndSupportCopy(bool dark, RawInputModifiers copyModifier)
+    public async Task HistoryBubblesShareLeftEdgeAndSupportCopy(bool dark, RawInputModifiers copyModifier)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ChatWindowTests));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -60,9 +60,9 @@ public class MessagePresentationTests
                     var sent = bubbles.Single(b => b.Classes.Contains("outbound"));
                     var received = bubbles.Single(b => !b.Classes.Contains("outbound"));
                     var timeline = window.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "MessageList");
-                    var right = timeline.TranslatePoint(new Point(timeline.Bounds.Width, 0), window)!.Value.X;
+                    var left = timeline.TranslatePoint(default, window)!.Value.X;
                     foreach (var bubble in new[] { sent, received })
-                        Assert.Equal(right, bubble.TranslatePoint(new Point(bubble.Bounds.Width, 0), window)!.Value.X, 1);
+                        Assert.Equal(left, bubble.TranslatePoint(default, window)!.Value.X, 1);
                     Assert.NotEqual(Assert.IsAssignableFrom<ISolidColorBrush>(sent.Background).Color,
                         Assert.IsAssignableFrom<ISolidColorBrush>(received.Background).Color);
                     Assert.Contains(sent.GetVisualDescendants().OfType<TextBlock>(), b => b.IsEffectivelyVisible && b.Text == "You");

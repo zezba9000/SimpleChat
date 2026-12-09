@@ -78,7 +78,7 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Delete a message | Click **×**, then **Delete for me** or **Delete for everyone**. A shared deletion takes effect locally immediately and reaches an offline peer when you reconnect. |
 | Clear a chat | **Clear history** opens a confirmation. **Clear for me** affects only this device. **Clear for everyone** also removes the peer’s copies of the messages this device remembers, on reconnect if necessary. **Cancel** changes nothing. |
 
-Both sides of the conversation align on the right. Your bubbles are blue and labeled **You**; your peer’s are amber and show their name.
+Both sides of the conversation align on the left. Your bubbles are blue and labeled **You**; your peer’s are amber and show their name.
 
 New incoming chat messages and attachments play a short chime. An incoming **Send File** request has a different sound. On Linux, sound uses `pw-play`, `paplay`, or `aplay`; if none is available, chat and file prompts still work silently.
 
