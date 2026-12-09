@@ -35,6 +35,18 @@ Run tests:
 dotnet test
 ```
 
+## Publish
+
+From the repository root, use the .NET SDK to build a self-contained Release folder:
+
+- **Windows:** `.\publish.bat` builds x64 and x86. Use `.\publish.bat win-x86` or `.\publish.bat win-x64` for just one.
+- **Linux:** `sh publish.sh linux` builds `linux-x64` and `linux-arm64`.
+- **macOS:** `sh publish.sh macos` builds `osx-x64` (Intel) and `osx-arm64` (Apple Silicon).
+
+On Linux or macOS, `sh publish.sh` defaults to both architectures for the current OS. Pass a single target such as `sh publish.sh osx-arm64`, or use `sh publish.sh all` for all four Unix targets.
+
+Distribute the **entire** `artifacts/publish/<target>/` folder. The recipient does not need .NET installed. Launch `SimpleChat.exe` on Windows or `./SimpleChat` from the folder on Linux/macOS (`chmod +x SimpleChat` if the transfer dropped its executable permission). The macOS output is a command-line-launchable desktop app, not a signed `.app` bundle.
+
 ## Quick start
 
 1. Start SimpleChat on both machines.
