@@ -8,6 +8,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title += " v1.0.0";
     }
 
     public MainWindow(MainWindowViewModel viewModel) : this()
