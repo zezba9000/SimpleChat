@@ -18,8 +18,11 @@ internal sealed class LanDiscovery(int groupPort = 49783, int ttl = 1, Func<LanI
     private readonly ConcurrentDictionary<string, string> _known = new();
     private readonly Func<LanInterface[]> _interfaces = interfaces ?? LanInterface.Enumerate;
 
-    internal void Remember(string id) => _known[Convert.ToHexString(Fingerprint(id))] = id;
+    internal void Remember(string id) => _known[Key(id)] = id;
+    internal void Forget(string id) => _known.TryRemove(Key(id), out _);
+    internal bool Recognizes(string id) => _known.ContainsKey(Key(id));
 
+    private static string Key(string id) => Convert.ToHexString(Fingerprint(id));
     private static byte[] Fingerprint(string id) => SHA256.HashData(Encoding.UTF8.GetBytes(id))[..16];
 
     internal static byte[] Announce(string id, IPAddress source, int port)

@@ -126,6 +126,19 @@ public sealed class AppDatabase : IDisposable
             CREATE INDEX IF NOT EXISTS ix_shared_deletions_pending
             ON shared_deletions(peer_id, sequence) WHERE is_pending = 1;
 
+            CREATE TABLE IF NOT EXISTS deleted_chat_inbox_files (
+                path TEXT PRIMARY KEY NOT NULL
+            ) WITHOUT ROWID;
+
+            CREATE TABLE IF NOT EXISTS forgotten_peers (
+                peer_id TEXT PRIMARY KEY NOT NULL
+            ) WITHOUT ROWID;
+            CREATE TRIGGER IF NOT EXISTS readmit_forgotten_peer
+            AFTER INSERT ON known_peers
+            BEGIN
+                DELETE FROM forgotten_peers WHERE peer_id = NEW.peer_id;
+            END;
+
             CREATE TABLE IF NOT EXISTS local_identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 peer_id TEXT NOT NULL,

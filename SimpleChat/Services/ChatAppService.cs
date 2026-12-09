@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Data.Sqlite;
 using SimpleChat.Models;
 using SimpleChat.Networking;
 using SimpleChat.Persistence;
@@ -13,6 +14,7 @@ public sealed class ChatAppService : IAsyncDisposable
     private readonly ConcurrentDictionary<PeerConnection, DirectFileTransfers> _direct = new();
     private readonly OutboxFiles _outboxFiles;
     private readonly object _queueGate = new();
+    private readonly Dictionary<string, CancellationTokenSource> _chatLifetimes = new();
     private readonly string _filesDirectory;
 
     public ChatAppService(string? databasePath = null, bool enablePortMapping = true, bool enableLanDiscovery = true)
@@ -30,6 +32,7 @@ public sealed class ChatAppService : IAsyncDisposable
         _outboxFiles.CleanAbandoned(History);
         Directory.CreateDirectory(_filesDirectory);
         IncomingFile.CleanAbandoned(_filesDirectory);
+        CleanDeletedChatInboxFiles();
 
         Connections.MessageReceived += OnMessageReceived;
         Connections.IncomingConnection += (s, e) => IncomingConnection?.Invoke(this, e);
@@ -90,6 +93,7 @@ public sealed class ChatAppService : IAsyncDisposable
 
     public Task SendTextAsync(string peerId, string text)
     {
+        var lifetime = ChatLifetime(peerId);
         Queue(new ChatMessage
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -98,12 +102,13 @@ public sealed class ChatAppService : IAsyncDisposable
             Type = ChatMessageType.Text,
             Body = text,
             CreatedUtc = DateTimeOffset.UtcNow
-        });
+        }, lifetime);
         return Task.CompletedTask;
     }
 
     public Task SendImageAsync(string peerId, byte[] data, string mimeType)
     {
+        var lifetime = ChatLifetime(peerId);
         var encoded = Convert.ToBase64String(data);
         Queue(new ChatMessage
         {
@@ -113,12 +118,14 @@ public sealed class ChatAppService : IAsyncDisposable
             Type = ChatMessageType.Image,
             Body = $"data:{mimeType};base64,{encoded}",
             CreatedUtc = DateTimeOffset.UtcNow
-        });
+        }, lifetime);
         return Task.CompletedTask;
     }
 
     public async Task SendFileAsync(string peerId, string filePath, CancellationToken ct = default)
     {
+        using var staging = CancellationTokenSource.CreateLinkedTokenSource(ChatLifetime(peerId), ct);
+        staging.Token.ThrowIfCancellationRequested();
         var fileName = Path.GetFileName(filePath);
         var messageId = Guid.NewGuid().ToString("N");
 
@@ -133,20 +140,37 @@ public sealed class ChatAppService : IAsyncDisposable
             Body = fileName,
             CreatedUtc = DateTimeOffset.UtcNow
         };
-        await _outboxFiles.StageAsync(peerId, messageId, filePath, () => Persist(message), ct).ConfigureAwait(false);
+        await _outboxFiles.StageAsync(peerId, messageId, filePath, () => Persist(message, staging.Token), staging.Token).ConfigureAwait(false);
         PublishQueued(message);
     }
 
-    private void Queue(ChatMessage message)
-    {
-        Persist(message);
-        PublishQueued(message);
-    }
-
-    private void Persist(ChatMessage message)
+    private CancellationToken ChatLifetime(string peerId)
     {
         lock (_queueGate)
+        {
+            if (!_chatLifetimes.TryGetValue(peerId, out var source))
+            {
+                if (Peers.WasForgotten(peerId))
+                    throw new InvalidOperationException("This chat has been deleted.");
+                _chatLifetimes[peerId] = source = new();
+            }
+            return source.Token;
+        }
+    }
+
+    private void Queue(ChatMessage message, CancellationToken lifetime)
+    {
+        Persist(message, lifetime);
+        PublishQueued(message);
+    }
+
+    private void Persist(ChatMessage message, CancellationToken lifetime)
+    {
+        lock (_queueGate)
+        {
+            lifetime.ThrowIfCancellationRequested();
             History.Enqueue(message);
+        }
     }
 
     private void PublishQueued(ChatMessage message)
@@ -212,9 +236,8 @@ public sealed class ChatAppService : IAsyncDisposable
         {
             if (message.Direction == MessageDirection.Outbound)
                 _outboxFiles.Remove(message.PeerId, message.Id); // Never remove a sender's original.
-            else if (message.FilePath is { } path && string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _filesDirectory,
-                         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                File.Delete(path); // Only the app-managed received copy, never a separate export.
+            else if (message.FilePath is { } path)
+                RemoveManagedInboxFile(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -222,6 +245,33 @@ public sealed class ChatAppService : IAsyncDisposable
             // prevent the UI notification or the deletion from reaching the peer.
             System.Diagnostics.Trace.TraceWarning("Could not remove chat attachment: {0}", ex.Message);
         }
+    }
+
+    private void RemoveManagedInboxFile(string path)
+    {
+        // Never unlink a separate export or a legacy path outside the managed inbox.
+        if (!string.IsNullOrWhiteSpace(path) && !path.Contains('\0') &&
+            string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), _filesDirectory,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            File.Delete(path);
+    }
+
+    private void CleanDeletedChatInboxFiles()
+    {
+        var completed = new List<string>();
+        foreach (var path in History.GetDeletedChatInboxFiles())
+        {
+            try
+            {
+                RemoveManagedInboxFile(path);
+                completed.Add(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Chat file cleanup will be retried: {0}", ex.Message);
+            }
+        }
+        if (completed.Count != 0) History.CompleteInboxCleanup(completed);
     }
 
     public void ClearHistory(string? peerId = null, bool forEveryone = false)
@@ -240,6 +290,35 @@ public sealed class ChatAppService : IAsyncDisposable
                 RemoveAttachment(message);
         }
         if (forEveryone) WakePeer(peerId!);
+    }
+
+    public Task DeleteChatAsync(string peerId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(peerId);
+        return Connections.ForgetPeerAsync(peerId, () =>
+        {
+            IReadOnlyList<ChatMessage> snapshots;
+            lock (_queueGate)
+            {
+                snapshots = History.DeleteConversation(peerId);
+                // A staged file (or image being encoded) must not enter the
+                // outbox even if the same peer is subsequently re-invited.
+                if (_chatLifetimes.Remove(peerId, out var lifetime))
+                {
+                    lifetime.Cancel();
+                    lifetime.Dispose();
+                }
+            }
+            foreach (var snapshot in snapshots)
+                RemoveAttachment(snapshot);
+            try { CleanDeletedChatInboxFiles(); }
+            catch (SqliteException ex)
+            {
+                // The chat is already gone. Its durable cleanup entries can be
+                // drained on restart even if SQLite is temporarily unavailable.
+                System.Diagnostics.Trace.TraceWarning("Chat file cleanup will be retried: {0}", ex.Message);
+            }
+        });
     }
 
     private void OnMessageReceived(object? sender, (PeerConnection Connection, ProtocolMessage Message) args)
@@ -388,6 +467,15 @@ public sealed class ChatAppService : IAsyncDisposable
         await Connections.DisposeAsync().ConfigureAwait(false);
         await Task.WhenAll(_direct.Values.Select(s => s.StopAsync())).ConfigureAwait(false);
         await Task.WhenAll(_deliveries.Values.Select(s => s.Completion)).ConfigureAwait(false);
+        lock (_queueGate)
+        {
+            foreach (var source in _chatLifetimes.Values)
+            {
+                source.Cancel();
+                source.Dispose();
+            }
+            _chatLifetimes.Clear();
+        }
         _db.Dispose();
     }
 }

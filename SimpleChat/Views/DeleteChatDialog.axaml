@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleChat.ViewModels"
+        x:Class="SimpleChat.Views.DeleteChatDialog"
+        x:DataType="vm:ChatSessionViewModel"
+        Title="Delete chat"
+        Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="12">
+    <TextBlock Text="{Binding DisplayName, StringFormat='Delete your chat with {0}?'}"
+               FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="3"
+               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" />
+    <TextBlock Text="{Binding PeerId, StringFormat='Peer ID: {0}'}" TextTrimming="CharacterEllipsis"
+               ToolTip.Tip="{Binding PeerId}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+    <TextBlock Text="This deletes the chat from this device, including its message history, chat attachments and queued sends. It also disconnects this peer and forgets the connection."
+               TextWrapping="Wrap" />
+    <TextBlock Text="The other person’s history, your original files and any copies you saved separately are not affected."
+               TextWrapping="Wrap" />
+    <StackPanel Margin="0,8,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="CancelButton" Content="Cancel" IsDefault="True" IsCancel="True" Click="OnCancel" />
+      <Button Content="Delete chat" Click="OnDelete" />
+    </StackPanel>
+  </StackPanel>
+</Window>

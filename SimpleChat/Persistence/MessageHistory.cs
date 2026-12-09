@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using SimpleChat.Models;
 
@@ -206,6 +207,57 @@ public sealed partial class MessageHistory
         ArgumentNullException.ThrowIfNull(peerId);
         RemovePrivately(peerId, null);
     }
+
+    internal IReadOnlyList<ChatMessage> DeleteConversation(string peerId) => _db.WithConnection(db =>
+    {
+        using var transaction = db.BeginTransaction();
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.Parameters.AddWithValue("$peer", peerId);
+        cmd.Parameters.AddWithValue("$file", (int)ChatMessageType.File);
+        cmd.Parameters.AddWithValue("$outbound", (int)MessageDirection.Outbound);
+        cmd.Parameters.AddWithValue("$inbound", (int)MessageDirection.Inbound);
+        cmd.CommandText = $"SELECT {Columns} FROM messages WHERE peer_id = $peer AND type = $file AND direction = $outbound";
+        var snapshots = ReadList(cmd);
+
+        // Forget the address and all payloads together. Keep receipt IDs so a
+        // later invitation cannot restore the peer's old messages via sync.
+        // A shared deletion requested before this action still stands.
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO deleted_chat_inbox_files(path)
+            SELECT file_path FROM messages WHERE peer_id = $peer AND type = $file
+                AND direction = $inbound AND file_path IS NOT NULL
+                AND file_path NOT IN (SELECT file_path FROM messages
+                    WHERE peer_id <> $peer AND file_path IS NOT NULL);
+            DELETE FROM messages WHERE peer_id = $peer;
+            DELETE FROM hidden_outbound_ids WHERE peer_id = $peer;
+            DELETE FROM known_peers WHERE peer_id = $peer;
+            INSERT OR IGNORE INTO forgotten_peers(peer_id) VALUES ($peer);
+            """;
+        cmd.ExecuteNonQuery();
+        transaction.Commit();
+        return snapshots;
+    });
+
+    // The outbox can identify its own abandoned snapshots at startup. Inbox
+    // files need an explicit record if the app stops between commit and unlink.
+    internal List<string> GetDeletedChatInboxFiles() => _db.WithConnection(db =>
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT path FROM deleted_chat_inbox_files";
+        using var reader = cmd.ExecuteReader();
+        var paths = new List<string>();
+        while (reader.Read()) paths.Add(reader.GetString(0));
+        return paths;
+    });
+
+    internal void CompleteInboxCleanup(List<string> paths) => _db.WithConnection(db =>
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "DELETE FROM deleted_chat_inbox_files WHERE path IN (SELECT value FROM json_each($paths))";
+        cmd.Parameters.AddWithValue("$paths", JsonSerializer.Serialize(paths));
+        cmd.ExecuteNonQuery();
+    });
 
     private int RemovePrivately(string? peerId, string? messageId) => _db.WithConnection(db =>
     {

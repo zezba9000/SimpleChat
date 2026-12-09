@@ -77,6 +77,7 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Enlarge an image | Click the image to open it in a separate window. Resize or maximize the window to see more detail. |
 | Delete a message | Click **×**, then **Delete for me** or **Delete for everyone**. A shared deletion takes effect locally immediately and reaches an offline peer when you reconnect. |
 | Clear a chat | **Clear history** opens a confirmation. **Clear for me** affects only this device. **Clear for everyone** also removes the peer’s copies of the messages this device remembers, on reconnect if necessary. **Cancel** changes nothing. |
+| Delete a chat | Select the conversation, choose **Delete chat**, and confirm. This removes it from your sidebar, deletes its local history and queued sends, and forgets the peer so you no longer reconnect automatically. The peer keeps their chat. |
 
 Both sides of the conversation align on the left. Your bubbles are blue and labeled **You**; your peer’s are amber and show their name.
 
@@ -100,6 +101,8 @@ Contents typically include:
 - `outbox/` — snapshots of outgoing files, kept with their chat messages so the sender can save the exact bytes later. For files sent by older versions, saving uses the original file if it is still available.
 
 Clearing history removes the selected conversation’s local messages and managed attachments and cancels its unsent messages. A clear for everyone uses the known message IDs, so it can also remove previously hidden shared messages without erasing new messages or undelivered messages the peer composed separately. Neither choice erases originals, one-time transfers already saved, or separate downloads. The app keeps IDs, not payloads, to remember private deletions and synchronize shared deletions. There is no cloud sync.
+
+Deleting a chat also disconnects the peer and removes the saved connection address. Original files and separately saved downloads are kept. You can start a new conversation with the same person through **New connection**; message receipts prevent their old messages from reappearing.
 
 On reconnect, two updated peers retry pending messages and shared deletions, then compare IDs for previously confirmed deletions and messages sent with history sync enabled. Only missing content is transferred. A private deletion is not treated as missing content. Earlier versions didn’t record whether a past deletion was shared, so the app does not guess or replay old history on upgrade.
 

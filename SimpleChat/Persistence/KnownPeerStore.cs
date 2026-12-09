@@ -26,6 +26,14 @@ public sealed class KnownPeerStore
 
     public bool IsKnown(string peerId) => GetById(peerId) is not null;
 
+    internal bool WasForgotten(string peerId) => _db.WithConnection(db =>
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM forgotten_peers WHERE peer_id = $id)";
+        cmd.Parameters.AddWithValue("$id", peerId);
+        return (long)cmd.ExecuteScalar()! != 0;
+    });
+
     public IReadOnlyList<KnownPeer> GetAll() => _db.WithConnection(db =>
     {
         using var cmd = db.CreateCommand();

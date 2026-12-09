@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -14,9 +15,12 @@ public partial class MainWindowViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
     private readonly SemaphoreSlim _offerDialog = new(1, 1);
+    // Declined offers have no completion callback; don't keep them alive.
+    private readonly ConditionalWeakTable<DirectFileOffer, PeerListItemViewModel> _offerPeers = new();
     private readonly CancellationTokenSource _windowLifetime = new();
     private readonly NotificationSounds _sounds;
     private Window? _window;
+    private PeerListItemViewModel? _directFileStatusPeer;
 
     public MainWindowViewModel(ChatAppService app) : this(app, NativeNotificationPlayer.PlayAsync) { }
 
@@ -121,7 +125,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
         IsSettingsVisible = false;
         CurrentPage = new ChatSessionViewModel(_app, value.Peer, () => _window,
-            reportDirectFileStatus: status => DirectFileStatus = status);
+            reportDirectFileStatus: status =>
+            {
+                // Transfers may finish on another page, but not report for a
+                // removed chat (even if a new chat later reuses the same ID).
+                if (_window is null || !Peers.Contains(value)) return;
+                _directFileStatusPeer = value;
+                DirectFileStatus = status;
+            });
     }
 
     [RelayCommand]
@@ -134,6 +145,53 @@ public partial class MainWindowViewModel : ViewModelBase
         IsSettingsVisible = true;
         Settings.Refresh();
         CurrentPage = Settings;
+    }
+
+    [RelayCommand]
+    private async Task DeleteChatAsync()
+    {
+        if (_window is not { } owner || CurrentPage is not ChatSessionViewModel chat ||
+            Peers.FirstOrDefault(p => p.Peer == chat.Peer) is not { } item)
+            return;
+
+        var dialog = new DeleteChatDialog { DataContext = chat };
+        if (!await dialog.ShowDialog<bool>(owner) || _window != owner)
+            return;
+
+        StatusText = $"Deleting chat with {item.DisplayName}…";
+        try
+        {
+            await _app.DeleteChatAsync(chat.PeerId);
+        }
+        catch (Exception ex)
+        {
+            if (_window == owner)
+            {
+                StatusText = $"Couldn't delete chat with {item.DisplayName}: {ex.Message}";
+                if (CurrentPage is ChatSessionViewModel current && current.PeerId == chat.PeerId)
+                    current.ActionError = StatusText;
+            }
+            return;
+        }
+
+        if (_window != owner) return;
+        // Navigation detaches the old session. Don't steal selection if the
+        // user already switched chats while the deletion was in progress.
+        if (CurrentPage is ChatSessionViewModel active && active.Peer == item.Peer)
+        {
+            if (Peers.FirstOrDefault(p => p != item) is { } next)
+                SelectedPeer = next;
+            else
+                ShowSettings();
+        }
+        Peers.Remove(item);
+        OnPropertyChanged(nameof(NoPeers));
+        if (_directFileStatusPeer == item)
+        {
+            _directFileStatusPeer = null;
+            DirectFileStatus = null;
+        }
+        StatusText = $"Deleted chat with {item.DisplayName} on this device.";
     }
 
     [RelayCommand]
@@ -199,9 +257,11 @@ public partial class MainWindowViewModel : ViewModelBase
     private Task<DirectFileDestination?> ChooseDirectFileDestinationAsync(DirectFileOffer offer, CancellationToken ct) =>
         Dispatcher.UIThread.InvokeAsync<DirectFileDestination?>(async () =>
         {
-            if (_window is not { } owner || ct.IsCancellationRequested)
+            if (_window is not { } owner || ct.IsCancellationRequested ||
+                Peers.FirstOrDefault(p => p.Peer.PeerId == offer.PeerId) is not { } item)
                 return null;
 
+            _offerPeers.Add(offer, item);
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _windowLifetime.Token);
             try
             {
@@ -237,7 +297,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private void OnDirectFileReceiveFinished(object? sender, (DirectFileOffer Offer, bool Saved) result) =>
         Dispatcher.UIThread.Post(() =>
         {
-            if (_window is null) return;
+            if (_window is null || !_offerPeers.TryGetValue(result.Offer, out var item) || !Peers.Contains(item)) return;
             StatusText = result.Saved
                 ? $"Saved {result.Offer.FileName} from {result.Offer.DisplayName}."
                 : $"File transfer stopped: {result.Offer.FileName} was not saved.";
@@ -282,11 +342,11 @@ public partial class MainWindowViewModel : ViewModelBase
         Dispatcher.UIThread.Post(() =>
         {
             var id = connection.RemotePeerId;
-            if (id is null || _app.Connections.GetConnection(id)?.IsConnected == true)
+            if (_window is null || id is null || _app.Connections.GetConnection(id)?.IsConnected == true)
                 return;
             var item = Peers.FirstOrDefault(p => p.Peer.PeerId == id);
-            if (item is not null)
-                item.IsOnline = false;
+            if (item is null) return;
+            item.IsOnline = false;
             if (CurrentPage is ChatSessionViewModel chat && chat.PeerId == id)
                 chat.SetConnected(false);
 

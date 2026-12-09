@@ -42,6 +42,12 @@ internal sealed class ReconnectRoutes
 
     internal void Connected(string id) => _rejected.Remove(id);
 
+    internal void Forget(string id)
+    {
+        _hints.Remove(id);
+        _rejected.Remove(id);
+    }
+
     internal bool IsRejected(string id, IPEndPoint endpoint) =>
         _rejected.TryGetValue(id, out var rejected) && rejected.Contains(endpoint);
 
