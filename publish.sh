@@ -27,5 +27,5 @@ esac
 
 for rid do
     dotnet publish "$root/SimpleChat/SimpleChat.csproj" -c Release -r "$rid" \
-        --self-contained true -o "$root/artifacts/publish/$rid"
+        --self-contained true -p:PublishTrimmed=true -o "$root/artifacts/publish/$rid"
 done

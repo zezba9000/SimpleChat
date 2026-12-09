@@ -22,5 +22,5 @@ call :publish win-x64
 exit /b %errorlevel%
 
 :publish
-dotnet publish "%root%SimpleChat\SimpleChat.csproj" -c Release -r %1 --self-contained true -o "%root%artifacts\publish\%1"
+dotnet publish "%root%SimpleChat\SimpleChat.csproj" -c Release -r %1 --self-contained true -p:PublishTrimmed=true -o "%root%artifacts\publish\%1"
 exit /b %errorlevel%

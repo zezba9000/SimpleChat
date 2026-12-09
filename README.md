@@ -40,7 +40,7 @@ dotnet test
 
 ## Publish
 
-From the repository root, use the .NET SDK to build a self-contained Release folder:
+From the repository root, use the .NET SDK to build a self-contained Release folder with a trimmed .NET runtime and no debug symbol files:
 
 - **Windows:** `.\publish.bat` builds x64 and x86. Use `.\publish.bat win-x86` or `.\publish.bat win-x64` for just one.
 - **Linux:** `sh publish.sh linux` builds `linux-x64` and `linux-arm64`.
