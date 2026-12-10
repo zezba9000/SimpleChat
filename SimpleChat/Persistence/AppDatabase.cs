@@ -142,7 +142,8 @@ public sealed class AppDatabase : IDisposable
             CREATE TABLE IF NOT EXISTS local_identity (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 peer_id TEXT NOT NULL,
-                display_name TEXT NOT NULL
+                display_name TEXT NOT NULL,
+                use_system_name INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS listener_settings (
@@ -157,6 +158,21 @@ public sealed class AppDatabase : IDisposable
             );
             """;
         cmd.ExecuteNonQuery();
+
+        cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_identity') WHERE name = 'use_system_name')";
+        if ((long)cmd.ExecuteScalar()! == 0)
+        {
+            // Earlier releases saved the account name as a literal. Move that default
+            // to machine-name mode once, without reinterpreting later explicit overrides.
+            cmd.CommandText = """
+                ALTER TABLE local_identity ADD COLUMN use_system_name INTEGER NOT NULL DEFAULT 0;
+                UPDATE local_identity SET use_system_name = 1
+                WHERE display_name = $previousDefault OR trim(display_name) = '';
+                """;
+            cmd.Parameters.AddWithValue("$previousDefault", Environment.UserName);
+            cmd.ExecuteNonQuery();
+            cmd.Parameters.Clear();
+        }
 
         if (migrateHistory)
         {

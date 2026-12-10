@@ -9,6 +9,7 @@ namespace SimpleChat.Services;
 public sealed class ChatAppService : IAsyncDisposable
 {
     private readonly AppDatabase _db;
+    private readonly LocalIdentityStore _identityStore;
     private readonly ConcurrentDictionary<(PeerConnection, string), IncomingFile> _incomingFiles = new();
     private readonly ConcurrentDictionary<PeerConnection, OutboxDelivery> _deliveries = new();
     private readonly ConcurrentDictionary<PeerConnection, DirectFileTransfers> _direct = new();
@@ -30,7 +31,8 @@ public sealed class ChatAppService : IAsyncDisposable
         devices ??= new DesktopLiveMediaDevices(_voiceSettings);
         Peers = new KnownPeerStore(_db);
         History = new MessageHistory(_db);
-        Identity = new LocalIdentityStore(_db).GetOrCreate();
+        _identityStore = new LocalIdentityStore(_db);
+        Identity = _identityStore.GetOrCreate();
         Connections = new ConnectionManager(Peers, Identity, enablePortMapping ? new PortMapper() : null,
             enableLanDiscovery ? new LanDiscovery() : null, devices.IsSupported);
         LiveMedia = new LiveMediaService(devices);
@@ -74,6 +76,7 @@ public sealed class ChatAppService : IAsyncDisposable
     }
 
     public LocalIdentity Identity { get; }
+    public Task SetDisplayNameAsync(string? value) => Task.Run(() => _identityStore.UpdateDisplayName(value));
     public KnownPeerStore Peers { get; }
     public MessageHistory History { get; }
     public ConnectionManager Connections { get; }

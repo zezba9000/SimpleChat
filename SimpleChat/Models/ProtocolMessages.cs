@@ -39,7 +39,7 @@ public sealed class AuthHelloMessage : ProtocolMessage
     // Missing on older releases. Leave null on deserialization so the handshake fails closed.
     public string? AppVersion { get; init; }
     public required string PeerId { get; init; }
-    public required string DisplayName { get; init; }
+    public required string DisplayName { get; init => field = DisplayNames.ForPeer(value); }
     public required string SessionKeyBase64 { get; init; }
     // Older clients omit these. The observed source IP, never a peer-supplied
     // hostname, is used with the port appropriate for the route.
@@ -73,7 +73,7 @@ public sealed class AuthAcceptMessage : ProtocolMessage
 {
     public string? AppVersion { get; init; }
     public required string PeerId { get; init; }
-    public required string DisplayName { get; init; }
+    public required string DisplayName { get; init => field = DisplayNames.ForPeer(value); }
     public bool SupportsReceipts { get; init; }
     public bool SupportsDeleteReceipts { get; init; }
     public bool SupportsHistorySync { get; init; }

@@ -116,6 +116,28 @@ public sealed class VersionHandshakeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task KnownInboundPeerRefreshesItsNameAndGetsOurCurrentNameWithoutAPrompt()
+    {
+        Remember();
+        await _app.StartAsync(Ct);
+        await _app.SetDisplayNameAsync("Renamed receiver");
+        using var remote = new TcpClient();
+        await remote.ConnectAsync(IPAddress.Loopback, _app.Connections.LocalPort, Ct);
+        var key = AesCipher.GenerateKey();
+        var cipher = new AesCipher(key);
+        await Write(remote, Hello(key), cipher: null);
+        var reply = Assert.IsType<AuthAcceptMessage>(await Read(remote, cipher));
+        Assert.Equal("Renamed receiver", reply.DisplayName);
+        Assert.Equal(_app.Identity.PeerId, reply.PeerId);
+        await Write(remote, new PingMessage(), cipher);
+        Assert.IsType<PongMessage>(await Read(remote, cipher));
+        var saved = Assert.Single(_app.Peers.GetAll());
+        Assert.Equal((Peer, "New name"), (saved.PeerId, saved.DisplayName));
+        Assert.Equal(saved.DisplayName, _app.Connections.GetConnection(Peer)?.RemoteDisplayName);
+        Assert.Equal(0, _prompts);
+    }
+
+    [Fact]
     public async Task KnownPeerRetryAtSameEndpointAfterUpgradeDeliversQueuedText()
     {
         using var listener = Listen();

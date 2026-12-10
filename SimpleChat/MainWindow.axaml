@@ -38,10 +38,19 @@
         <Grid Grid.Row="3">
           <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
                    Background="Transparent" BorderThickness="0" Padding="0"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    AutomationProperties.Name="Conversations">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem" x:DataType="vm:PeerListItemViewModel">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="ToolTip.Tip" Value="{Binding PeerHint}" />
+                <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+                <Setter Property="AutomationProperties.ItemStatus" Value="{Binding Status}" />
+              </Style>
+            </ListBox.Styles>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:PeerListItemViewModel">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="2,4" ToolTip.Tip="{Binding Peer.PeerId}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="2,4">
                   <Ellipse Classes="presence" Classes.online="{Binding IsOnline}" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Spacing="2">
                     <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />

@@ -161,7 +161,7 @@ public class VoiceSettingsUiTests
     public Task ExplicitTestsShowSignalSilenceErrorsAndStopFeedback() =>
         InSettings(new Fake(), async (fake, vm, view, _, ct) =>
         {
-            var statuses = view.GetVisualDescendants().OfType<TextBlock>()
+            var statuses = view.FindControl<Border>("VoiceCard")!.GetVisualDescendants().OfType<TextBlock>()
                 .Where(b => AutomationProperties.GetLiveSetting(b) == AutomationLiveSetting.Polite).ToArray();
             Assert.Equal(3, statuses.Length);
             void ExpectOnly(string? text)

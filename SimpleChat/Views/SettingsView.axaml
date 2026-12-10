@@ -20,6 +20,27 @@
           <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
         </StackPanel>
       </Border>
+      <Border Classes="settingsCard">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Display name" FontWeight="SemiBold" FontSize="17" />
+          <TextBlock Text="{Binding DisplayName, StringFormat='Current name: {0}'}" TextWrapping="Wrap" />
+          <TextBlock Text="Choose a name of up to 128 characters, or leave it blank to use your computer name. Peers see changes the next time you connect."
+                     TextWrapping="Wrap" Opacity="0.75" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox x:Name="DisplayNameEditor" Text="{Binding DisplayNameDraft, Mode=TwoWay}"
+                     PlaceholderText="{Binding SystemName}" AutomationProperties.Name="Custom display name"
+                     AutomationProperties.HelpText="{Binding DisplayNameFeedback}" />
+            <Button Grid.Column="1" Content="Save name" Command="{Binding SaveDisplayNameCommand}" />
+          </Grid>
+          <TextBlock Text="{Binding SystemName, StringFormat='Computer name (default): {0}'}"
+                     TextWrapping="Wrap" FontSize="12" Opacity="0.75" />
+          <TextBlock Text="{Binding DisplayNameFeedback}" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite"
+                     IsVisible="{Binding DisplayNameFeedback, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <SelectableTextBlock Text="{Binding LocalPeerId, StringFormat='Peer ID: {0}'}"
+                               FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
       <Border Classes="settingsCard" IsVisible="{Binding Voice.IsSupported}" x:Name="VoiceCard">
         <StackPanel Spacing="8">
           <TextBlock Text="Voice calls" FontWeight="SemiBold" FontSize="17" />
@@ -55,14 +76,6 @@
           <TextBlock Text="{Binding Voice.DeviceStatus}"
                      IsVisible="{Binding Voice.DeviceStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                      TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-        </StackPanel>
-      </Border>
-      <Border Classes="settingsCard">
-        <StackPanel Spacing="6">
-          <TextBlock Text="Local identity" FontWeight="SemiBold" FontSize="17" />
-          <TextBlock Text="{Binding DisplayName}" />
-          <SelectableTextBlock Text="{Binding LocalPeerId, StringFormat='Peer ID: {0}'}"
-                               FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
     </StackPanel>

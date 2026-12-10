@@ -80,6 +80,7 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Action | How |
 |--------|-----|
 | Share your address | **Settings** → copy the endpoint field |
+| Change your display name | In **Settings → Display name**, enter a name of up to 128 characters and choose **Save name**. Clear the field and save to use your computer’s name again. |
 | Connect to someone | **New Connection** → paste `IP:Port` |
 | Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
 | Copy text | Drag across message text or a file name, then press **Ctrl+C** (**Cmd+C** on macOS). For long messages, choose **Show more** to select text beyond the preview. |
@@ -93,6 +94,8 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Delete a chat | Select the conversation, choose **Delete chat**, and confirm. This removes it from your sidebar, deletes its local history and queued sends, and forgets the peer so you no longer reconnect automatically. The peer keeps their chat. |
 
 Both sides of the conversation align on the left. Your bubbles are blue and labeled **You**; your peer’s are amber and show their name.
+
+Peers see your current display name each time you connect or reconnect. Renaming does not start a new conversation or change your peer ID. Long names appear with an ellipsis in the conversation list; hover over a row to see the full name.
 
 New incoming chat messages and attachments play a short chime. An incoming **Send File** request has a different sound. On Linux, sound uses `pw-play`, `paplay`, or `aplay`; if none is available, chat and file prompts still work silently.
 

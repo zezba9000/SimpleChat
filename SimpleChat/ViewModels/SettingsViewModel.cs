@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SimpleChat.Models;
 using SimpleChat.Services;
 
 namespace SimpleChat.ViewModels;
@@ -10,6 +11,7 @@ namespace SimpleChat.ViewModels;
 public partial class SettingsViewModel : ViewModelBase
 {
     private readonly ChatAppService _app;
+    private string _savedName = "";
 
     public SettingsViewModel(ChatAppService app) : this(app, app.VoiceSettings) { }
 
@@ -21,6 +23,7 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     public VoiceSettingsViewModel Voice { get; }
+    public string SystemName => DisplayNames.SystemName;
 
     [ObservableProperty]
     private string _displayedEndpoint = string.Empty;
@@ -35,6 +38,13 @@ public partial class SettingsViewModel : ViewModelBase
     private string _displayName = string.Empty;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveDisplayNameCommand))]
+    private string? _displayNameDraft = "";
+
+    [ObservableProperty]
+    private string _displayNameFeedback = "";
+
+    [ObservableProperty]
     private string _localPeerId = string.Empty;
 
     partial void OnShowLocalEndpointChanged(bool value) => UpdateDisplayedEndpoint();
@@ -45,8 +55,44 @@ public partial class SettingsViewModel : ViewModelBase
         StatusMessage = _app.Connections.PortMapper.ErrorMessage is { } err
             ? $"{_app.Connections.PortMapper.StatusMessage}\nError: {err}"
             : (_app.Connections.PortMapper.StatusMessage ?? "Waiting for listener…");
-        DisplayName = _app.Identity.DisplayName;
+        // Connection status refreshes must not replace what the user is typing.
+        RefreshDisplayName(replaceDraft: !NameEdited && !SaveDisplayNameCommand.IsRunning);
         LocalPeerId = _app.Identity.PeerId;
+    }
+
+    private bool NameEdited => (DisplayNameDraft ?? "") != _savedName;
+
+    private void RefreshDisplayName(bool replaceDraft)
+    {
+        DisplayName = _app.Identity.DisplayName;
+        _savedName = _app.Identity.CustomDisplayName ?? "";
+        if (replaceDraft) DisplayNameDraft = _savedName;
+        SaveDisplayNameCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnDisplayNameDraftChanged(string? value) =>
+        DisplayNameFeedback = DisplayNames.ValidationError(value) ?? "";
+
+    private bool CanSaveDisplayName() => NameEdited && DisplayNames.ValidationError(DisplayNameDraft) is null;
+
+    [RelayCommand(CanExecute = nameof(CanSaveDisplayName))]
+    private async Task SaveDisplayNameAsync()
+    {
+        if (!CanSaveDisplayName()) return;
+        var submitted = DisplayNameDraft;
+        try
+        {
+            await _app.SetDisplayNameAsync(submitted);
+            bool stillShowingSubmitted = DisplayNameDraft == submitted;
+            RefreshDisplayName(replaceDraft: stillShowingSubmitted);
+            if (stillShowingSubmitted)
+                DisplayNameFeedback = _savedName.Length == 0 ? "Computer name restored." : "Display name saved.";
+        }
+        catch (Exception ex)
+        {
+            if (DisplayNameDraft == submitted)
+                DisplayNameFeedback = $"Couldn't save display name: {ex.Message}";
+        }
     }
 
     private void UpdateDisplayedEndpoint()

@@ -62,7 +62,7 @@ public sealed class KnownPeerStore
                 last_port = COALESCE(excluded.last_port, known_peers.last_port)
             """;
         cmd.Parameters.AddWithValue("$id", peer.PeerId);
-        cmd.Parameters.AddWithValue("$name", peer.DisplayName);
+        cmd.Parameters.AddWithValue("$name", DisplayNames.ForPeer(peer.DisplayName));
         cmd.Parameters.AddWithValue("$host", (object?)peer.LastHost ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$port", (object?)peer.LastPort ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$created", peer.CreatedUtc.UtcDateTime.ToString("O"));
@@ -72,7 +72,7 @@ public sealed class KnownPeerStore
     private static KnownPeer ReadPeer(SqliteDataReader reader) => new()
     {
         PeerId = reader.GetString(0),
-        DisplayName = reader.GetString(1),
+        DisplayName = DisplayNames.ForPeer(reader.GetString(1)),
         LastHost = reader.IsDBNull(2) ? null : reader.GetString(2),
         LastPort = reader.IsDBNull(3) ? null : reader.GetInt32(3),
         CreatedUtc = DateTimeOffset.Parse(reader.GetString(4))

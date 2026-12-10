@@ -119,12 +119,13 @@ public class ChatWindowTests
                     Assert.Empty(app.History.GetForPeer(chat.PeerId));
 
                     await AssertOfflineSubmitAndReconnectAsync(app, chat, window, composer, listener, ct);
+                    Assert.Equal("Morgan (renamed)", Assert.Single(shell.Peers).DisplayName);
+                    Assert.Equal("Morgan (renamed)", chat.DisplayName);
                     var previous = Logger.Sink;
                     var bindings = new BindingWarnings();
                     Logger.Sink = bindings;
                     try
                     {
-                        chat.DisplayName = "Morgan (renamed)";
                         Dispatcher.UIThread.RunJobs();
                         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
                             b => b.Classes.Contains("caption") && b.IsEffectivelyVisible && b.Text == chat.DisplayName);
@@ -169,15 +170,17 @@ public class ChatWindowTests
         Assert.True(badge.IsEffectivelyVisible);
         window.KeyTextInput("Not ready to send");
 
+        await app.SetDisplayNameAsync("New local name");
         var connect = app.Connections.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, ct);
         using var remote = await listener.AcceptTcpClientAsync(ct);
         var stream = remote.GetStream();
         var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
+        Assert.Equal("New local name", hello.DisplayName);
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
         await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
         {
             AppVersion = AppRelease.Version,
-            PeerId = chat.PeerId, DisplayName = chat.DisplayName, SupportsReceipts = true
+            PeerId = chat.PeerId, DisplayName = "Morgan (renamed)", SupportsReceipts = true
         }, cipher, ct);
         await connect;
         var sent = Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(stream, cipher, ct));
