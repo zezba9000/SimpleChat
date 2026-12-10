@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 usage() {
-    echo "Usage: sh publish.sh [linux | macos | all | linux-x64 | linux-arm64 | osx-x64 | osx-arm64]" >&2
+    echo "Usage: sh publish.sh [linux | macos | all | linux-x64 | linux-arm64 | osx-x64 | osx-arm64 | win-arm64]" >&2
     exit 2
 }
 
@@ -21,7 +21,7 @@ case "$1" in
     linux) set -- linux-x64 linux-arm64 ;;
     macos) set -- osx-x64 osx-arm64 ;;
     all)   set -- linux-x64 linux-arm64 osx-x64 osx-arm64 ;;
-    linux-x64|linux-arm64|osx-x64|osx-arm64) ;;
+    linux-x64|linux-arm64|osx-x64|osx-arm64|win-arm64) ;;
     *) usage ;;
 esac
 

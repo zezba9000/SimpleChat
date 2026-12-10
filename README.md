@@ -42,11 +42,11 @@ dotnet test
 
 From the repository root, use the .NET SDK to build a self-contained Release folder with a trimmed .NET runtime and no debug symbol files:
 
-- **Windows:** `.\publish.bat` builds x64 and x86. Use `.\publish.bat win-x86` or `.\publish.bat win-x64` for just one.
+- **Windows:** `.\publish.bat` builds `win-x64`, `win-x86`, and `win-arm64`. Pass one runtime ID, e.g. `.\publish.bat win-arm64`, to build just that target.
 - **Linux:** `sh publish.sh linux` builds `linux-x64` and `linux-arm64`.
 - **macOS:** `sh publish.sh macos` builds `osx-x64` (Intel) and `osx-arm64` (Apple Silicon).
 
-On Linux or macOS, `sh publish.sh` defaults to both architectures for the current OS. Pass a single target such as `sh publish.sh osx-arm64`, or use `sh publish.sh all` for all four Unix targets.
+On Linux or macOS, `sh publish.sh` defaults to both architectures for the current OS. Pass a single target such as `sh publish.sh osx-arm64`, or use `sh publish.sh all` for all four Unix targets. To cross-publish for Windows on ARM, run `sh publish.sh win-arm64`.
 
 Distribute the **entire** `artifacts/publish/<target>/` folder. The recipient does not need .NET installed. Launch `SimpleChat.exe` on Windows or `./SimpleChat` from the folder on Linux/macOS (`chmod +x SimpleChat` if the transfer dropped its executable permission). The macOS output is a command-line-launchable desktop app, not a signed `.app` bundle.
 
