@@ -143,7 +143,10 @@ public sealed class OfflineDeliveryTests : IDisposable
             Assert.True(hello.SupportsReceipts);
             var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
             await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
-            { PeerId = peerId, DisplayName = "Test receiver", SupportsReceipts = true }, cipher, Ct);
+            {
+                PeerId = peerId, DisplayName = "Test receiver",
+                AppVersion = AppRelease.Version, SupportsReceipts = true
+            }, cipher, Ct);
             await Until(() => sender.Connections.GetConnection(peerId) != null);
             return (client, cipher);
         }
@@ -222,7 +225,10 @@ public sealed class OfflineDeliveryTests : IDisposable
             var key = AesCipher.GenerateKey();
             var cipher = new AesCipher(key);
             await MessageFramer.WriteFrameAsync(client.GetStream(), new AuthHelloMessage
-            { PeerId = senderId, DisplayName = "Source", SessionKeyBase64 = Convert.ToBase64String(key), SupportsReceipts = true }, null, Ct);
+            {
+                PeerId = senderId, DisplayName = "Source", SessionKeyBase64 = Convert.ToBase64String(key),
+                AppVersion = AppRelease.Version, SupportsReceipts = true
+            }, null, Ct);
             var accept = Assert.IsType<AuthAcceptMessage>(await MessageFramer.ReadFrameAsync(client.GetStream(), cipher, Ct));
             Assert.True(accept.SupportsReceipts);
             return (client, cipher);

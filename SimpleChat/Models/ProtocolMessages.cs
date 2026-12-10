@@ -36,6 +36,8 @@ public abstract class ProtocolMessage
 
 public sealed class AuthHelloMessage : ProtocolMessage
 {
+    // Missing on older releases. Leave null on deserialization so the handshake fails closed.
+    public string? AppVersion { get; init; }
     public required string PeerId { get; init; }
     public required string DisplayName { get; init; }
     public required string SessionKeyBase64 { get; init; }
@@ -69,6 +71,7 @@ public sealed class AuthHelloMessage : ProtocolMessage
 
 public sealed class AuthAcceptMessage : ProtocolMessage
 {
+    public string? AppVersion { get; init; }
     public required string PeerId { get; init; }
     public required string DisplayName { get; init; }
     public bool SupportsReceipts { get; init; }
@@ -80,6 +83,10 @@ public sealed class AuthAcceptMessage : ProtocolMessage
 
 public sealed class AuthDenyMessage : ProtocolMessage
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool VersionMismatch { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AppVersion { get; init; }
 }
 
 public sealed class TextMessage : ProtocolMessage

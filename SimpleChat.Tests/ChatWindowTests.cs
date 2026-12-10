@@ -58,6 +58,7 @@ public class ChatWindowTests
                     var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
                     await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
                     {
+                        AppVersion = AppRelease.Version,
                         PeerId = Guid.NewGuid().ToString("N"), DisplayName = "Morgan", SupportsDeleteReceipts = true
                     }, cipher, ct);
                     await connect;
@@ -175,6 +176,7 @@ public class ChatWindowTests
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
         await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = chat.PeerId, DisplayName = chat.DisplayName, SupportsReceipts = true
         }, cipher, ct);
         await connect;

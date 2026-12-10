@@ -74,6 +74,7 @@ public sealed class ConnectionManager : IAsyncDisposable
 
     public event EventHandler? PortMappingChanged;
     public event EventHandler<IncomingConnectionRequest>? IncomingConnection;
+    internal event EventHandler<string>? VersionMismatch;
     public event EventHandler<PeerConnection>? PeerConnected;
     public event EventHandler<PeerConnection>? PeerDisconnected;
     public event EventHandler<(PeerConnection Connection, ProtocolMessage Message)>? MessageReceived;
@@ -231,6 +232,7 @@ public sealed class ConnectionManager : IAsyncDisposable
         var key = AesCipher.GenerateKey();
         await connection.SendImmediateAsync(new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = _identity.PeerId,
             DisplayName = _identity.DisplayName,
             SessionKeyBase64 = Convert.ToBase64String(key),
@@ -250,6 +252,13 @@ public sealed class ConnectionManager : IAsyncDisposable
         CancellationToken ct)
     {
         var reply = await connection.ReadHandshakeAsync(ct).ConfigureAwait(false);
+        // A release mismatch can disappear after an update. Unlike an identity mismatch
+        // or a user's denial, it must not blacklist the saved route for future retries.
+        if (reply is AuthDenyMessage { VersionMismatch: true } denial)
+        {
+            ReportVersionMismatch(connection, denial.AppVersion);
+            return false;
+        }
         if (expectedId is not null && (reply is AuthDenyMessage ||
             reply is AuthAcceptMessage other && other.PeerId != expectedId))
         {
@@ -262,6 +271,11 @@ public sealed class ConnectionManager : IAsyncDisposable
         }
         if (reply is not AuthAcceptMessage accept)
             return false;
+        if (accept.AppVersion != AppRelease.Version)
+        {
+            ReportVersionMismatch(connection, accept.AppVersion);
+            return false;
+        }
         connection.SupportsReceipts = accept.SupportsReceipts;
         connection.SupportsDeleteReceipts = accept.SupportsDeleteReceipts;
         connection.SupportsHistorySync = accept.SupportsHistorySync;
@@ -294,6 +308,15 @@ public sealed class ConnectionManager : IAsyncDisposable
         if (hello.ExpectedPeerId is not null && hello.ExpectedPeerId != _identity.PeerId)
         {
             await connection.SendImmediateAsync(new AuthDenyMessage(), ct).ConfigureAwait(false);
+            return false;
+        }
+        if (hello.AppVersion != AppRelease.Version)
+        {
+            ReportVersionMismatch(connection, hello.AppVersion);
+            await connection.SendImmediateAsync(new AuthDenyMessage
+            {
+                VersionMismatch = true, AppVersion = AppRelease.Version
+            }, ct).ConfigureAwait(false);
             return false;
         }
 
@@ -344,6 +367,7 @@ public sealed class ConnectionManager : IAsyncDisposable
             RememberPeer(connection, hello.PeerId, hello.DisplayName, port);
             await connection.SendImmediateAsync(new AuthAcceptMessage
             {
+                AppVersion = AppRelease.Version,
                 PeerId = _identity.PeerId,
                 SupportsReceipts = true,
                 SupportsDeleteReceipts = true,
@@ -364,6 +388,17 @@ public sealed class ConnectionManager : IAsyncDisposable
             lock (_gate)
                 _accepting.Remove(hello.PeerId);
         }
+    }
+
+    private void ReportVersionMismatch(PeerConnection connection, string? remoteVersion)
+    {
+        // Only put a canonical version on screen, never arbitrary peer-supplied text.
+        var remote = string.IsNullOrWhiteSpace(remoteVersion) ? "not reported" :
+            Version.TryParse(remoteVersion, out var parsed) && parsed.ToString() == remoteVersion ? remoteVersion : "invalid";
+        var endpoint = connection.IsInbound ? connection.RemoteEndPoint?.Address.ToString() : connection.RemoteEndPoint?.ToString();
+        var reason = $"Connection to {endpoint} blocked: SimpleChat version mismatch (local: {AppRelease.Version}, peer: {remote}). Both peers must use the same release.";
+        connection.AuthenticationFailure = reason;
+        VersionMismatch?.Invoke(this, reason);
     }
 
     private static IPAddress? LocalLinkAddress(PeerConnection connection)

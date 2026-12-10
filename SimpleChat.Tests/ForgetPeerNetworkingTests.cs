@@ -235,7 +235,7 @@ public sealed class ForgetPeerNetworkingTests : IAsyncLifetime
     }
 
     private Task Accept(TcpClient socket, AesCipher cipher, string id) => MessageFramer.WriteFrameAsync(socket.GetStream(),
-        new AuthAcceptMessage { PeerId = id, DisplayName = id }, cipher, Ct);
+        new AuthAcceptMessage { PeerId = id, DisplayName = id, AppVersion = AppRelease.Version }, cipher, Ct);
 
     private async Task<AesCipher> SendHello(TcpClient client, string? expected)
     {
@@ -243,6 +243,7 @@ public sealed class ForgetPeerNetworkingTests : IAsyncLifetime
         var key = AesCipher.GenerateKey();
         await MessageFramer.WriteFrameAsync(client.GetStream(), new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = Peer, DisplayName = Peer, ExpectedPeerId = expected, SessionKeyBase64 = Convert.ToBase64String(key)
         }, null, Ct);
         return new(key);

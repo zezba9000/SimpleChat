@@ -267,7 +267,7 @@ public sealed class LiveMediaIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task UnsupportedAndLegacyPeersRemainTextCompatible()
+    public async Task PeersWithoutLiveMediaCanStillExchangeText()
     {
         await using var a = Profile("alice", new Devices());
         await using var b = Profile("other-os", new Devices { IsSupported = false });
@@ -280,18 +280,20 @@ public sealed class LiveMediaIntegrationTests : IDisposable
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var dial = a.Connections.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, Ct);
-        using var legacy = await listener.AcceptTcpClientAsync(Ct);
-        var net = legacy.GetStream();
+        const string peer = "text-only";
+        using var textOnly = await listener.AcceptTcpClientAsync(Ct);
+        var net = textOnly.GetStream();
         var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(net, null, Ct));
         Assert.Equal(1, hello.LiveMediaVersion);
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
-        await MessageFramer.WriteFrameAsync(net, new AuthAcceptMessage { PeerId = "legacy", DisplayName = "Legacy" }, cipher, Ct);
+        await MessageFramer.WriteFrameAsync(net, new AuthAcceptMessage
+            { PeerId = peer, DisplayName = peer, AppVersion = AppRelease.Version }, cipher, Ct);
         var socket = await dial;
         Assert.True(await socket.Authentication.WaitAsync(Ct));
-        Assert.False(a.LiveMedia.Available("legacy"));
+        Assert.False(a.LiveMedia.Available(peer));
         await Assert.ThrowsAsync<InvalidOperationException>(() => socket.SendImmediateAsync(new LiveSignalMessage
             { Kind = LiveKind.Voice, SessionId = Guid.NewGuid(), Signal = LiveSignal.Offer }, Ct));
-        await a.SendTextAsync("legacy", "still compatible");
+        await a.SendTextAsync(peer, "still compatible");
         Assert.Equal("still compatible", Assert.IsType<TextMessage>(await MessageFramer.ReadFrameAsync(net, cipher, Ct)).Text);
     }
 

@@ -34,7 +34,8 @@ public class MessageFramerTests
         var message = new AuthAcceptMessage
         {
             PeerId = "peer1",
-            DisplayName = "Alice"
+            DisplayName = "Alice",
+            AppVersion = AppRelease.Version
         };
 
         var frame = MessageFramer.Encode(message, cipher);
@@ -45,5 +46,6 @@ public class MessageFramerTests
         var accept = Assert.IsType<AuthAcceptMessage>(decoded);
         Assert.Equal("peer1", accept.PeerId);
         Assert.Equal("Alice", accept.DisplayName);
+        Assert.Equal(AppRelease.Version, accept.AppVersion);
     }
 }

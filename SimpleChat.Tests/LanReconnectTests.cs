@@ -154,7 +154,7 @@ public sealed class LanReconnectTests(ITestOutputHelper output)
             Assert.Equal(b.Id, hello.ExpectedPeerId);
             var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
             await MessageFramer.WriteFrameAsync(stream,
-                new AuthAcceptMessage { PeerId = "other", DisplayName = "Other" }, cipher, ct.Token);
+                new AuthAcceptMessage { PeerId = "other", DisplayName = "Other", AppVersion = AppRelease.Version }, cipher, ct.Token);
             Assert.Null(await MessageFramer.ReadFrameAsync(stream, cipher, ct.Token));
             Assert.Null(am.GetConnection(b.Id));
             Assert.Equal("127.0.0.1", a.Peers.GetById(b.Id)!.LastHost);

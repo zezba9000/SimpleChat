@@ -54,6 +54,7 @@ public sealed class PeerConnection : IAsyncDisposable
     public bool SupportsLiveMedia { get; internal set; }
     internal CancellationToken ClosedToken => _cts.Token;
     internal Task<bool> Authentication => _authentication.Task;
+    internal string? AuthenticationFailure { get; set; }
 
     public event EventHandler<ProtocolMessage>? MessageReceived;
     public event EventHandler? Disconnected;
@@ -146,6 +147,8 @@ public sealed class PeerConnection : IAsyncDisposable
 
     public async Task SendImmediateAsync(ProtocolMessage message, CancellationToken ct = default)
     {
+        if (!IsAuthenticated && message is not (AuthHelloMessage or AuthAcceptMessage or AuthDenyMessage))
+            throw new InvalidOperationException("The peer has not completed the connection handshake.");
         CheckCapabilities(message);
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try

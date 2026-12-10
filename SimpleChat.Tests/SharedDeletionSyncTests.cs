@@ -291,25 +291,30 @@ public sealed class SharedDeletionSyncTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task LegacyAcceptOmittingDeleteCapabilityGetsOneDeletePerSessionUntilUpgrade(bool ordinaryReceipts)
+    public async Task DeleteIsSentOncePerSessionUntilPeerAdvertisesDeleteReceipts(bool ordinaryReceipts)
     {
-        const string peer = "old";
+        const string peer = "receiver";
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         await using var app = Open("alice"); // manual outbound only, no automatic redials
-        async Task<WirePeer> Accept(bool upgraded = false)
+        async Task<WirePeer> Accept(bool supportsDeleteReceipts = false)
         {
             await app.Connections.ConnectAsync("127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, Ct);
             var client = await listener.AcceptTcpClientAsync(Ct);
             var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(client.GetStream(), null, Ct));
             Assert.True(hello.SupportsDeleteReceipts);
             var wire = new WirePeer(client, new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64)), Ct);
-            if (upgraded)
-                await wire.Send(new AuthAcceptMessage { PeerId = peer, DisplayName = peer, SupportsDeleteReceipts = true });
+            if (supportsDeleteReceipts)
+                await wire.Send(new AuthAcceptMessage
+                    { PeerId = peer, DisplayName = peer, AppVersion = AppRelease.Version, SupportsDeleteReceipts = true });
             else
             {
-                // An actual older binary doesn't serialize the new property at all.
-                var json = JsonSerializer.SerializeToUtf8Bytes(new { type = "AuthAccept", peerId = peer, displayName = peer, supportsReceipts = ordinaryReceipts });
+                // Omit the optional delete-receipt capability entirely.
+                var json = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    type = "AuthAccept", peerId = peer, displayName = peer,
+                    appVersion = AppRelease.Version, supportsReceipts = ordinaryReceipts
+                });
                 var payload = wire.Key.Encrypt(json);
                 var frame = new byte[4 + payload.Length];
                 BinaryPrimitives.WriteInt32BigEndian(frame, payload.Length);
@@ -335,20 +340,20 @@ public sealed class SharedDeletionSyncTests : IDisposable
         await app.DeleteMessageAsync(id, peer, forPeer: true);
         for (var i = 0; i < 2; i++)
         {
-            using (var legacy = await Accept())
+            using (var session = await Accept())
             {
-                Assert.Equal(id, (await legacy.Read<DeleteMessage>()).MessageId);
-                var other = await SendText(legacy, $"still usable {i}"); // wakes the outbox again
-                await legacy.Send(new DeleteMessage { MessageId = other });
-                await legacy.Barrier(); // An unnegotiated delete receipt would precede the pong.
+                Assert.Equal(id, (await session.Read<DeleteMessage>()).MessageId);
+                var other = await SendText(session, $"still usable {i}"); // wakes the outbox again
+                await session.Send(new DeleteMessage { MessageId = other });
+                await session.Barrier(); // An unnegotiated delete receipt would precede the pong.
                 Assert.Null(app.History.GetMessage(other, peer));
                 Assert.Equal(id, app.History.GetNextPendingDeletion(peer));
             }
             await Until(() => app.Connections.GetConnection(peer) == null);
         }
-        using var modern = await Accept(upgraded: true);
-        Assert.Equal(id, (await modern.Read<DeleteMessage>()).MessageId);
-        await modern.Send(new DeleteReceiptMessage { MessageId = id });
+        using var withReceipts = await Accept(supportsDeleteReceipts: true);
+        Assert.Equal(id, (await withReceipts.Read<DeleteMessage>()).MessageId);
+        await withReceipts.Send(new DeleteReceiptMessage { MessageId = id });
         await Until(() => app.History.GetNextPendingDeletion(peer) == null);
     }
 
@@ -360,6 +365,7 @@ public sealed class SharedDeletionSyncTests : IDisposable
         var wire = new WirePeer(client, new AesCipher(key), Ct);
         await MessageFramer.WriteFrameAsync(wire.Stream, new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = peer, DisplayName = peer, SessionKeyBase64 = Convert.ToBase64String(key),
             SupportsReceipts = ordinaryReceipts, SupportsDeleteReceipts = true
         }, null, Ct);

@@ -60,7 +60,7 @@ Nothing is installed unless you choose **Install and restart**. Finish file tran
 
 ## Quick start
 
-1. Start SimpleChat on both machines.
+1. Start the same SimpleChat release on both machines. Compare the version in each window title (including the patch number); the OS and CPU architecture do not need to match.
 2. On the receiving machine, open **Settings** and copy the connection address. Use **Show local IP:Port** if both machines are on the same LAN.
 3. Share that address with the other person.
 4. On the other machine, click **New connection**, paste the `IP:Port`, and connect. Only one person needs to initiate the connection.
@@ -70,6 +70,8 @@ Nothing is installed unless you choose **Install and restart**. Finish file tran
 If NAT mapping fails, the app still listens on a local port. Forward that port on your router (or use LAN IPs) and share the reachable address instead.
 
 Either person can reopen the app first. SimpleChat reuses its listening port when available and retries saved addresses without waiting for router mapping. On the same LAN, two updated apps can also rediscover a known peer whose IP or listening port has changed.
+
+If the status reports a **version mismatch**, install the same release on both machines. An older client that does not report its version is also blocked. You don't need to delete the chat: known peers retry automatically, and queued messages and shared deletions stay pending until a compatible connection succeeds.
 
 If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound TCP connection. LAN rediscovery uses IPv4 multicast (UDP port `49783`); some guest networks block multicast or isolate devices. If the saved address is stale and multicast is unavailable, use **New Connection** with the current **Show local IP:Port** address. This reconnects the existing chat when the machines can reach each other.
 
@@ -108,7 +110,7 @@ Connect two Windows peers running a version with live media support. Open **Live
 
 The activity bar stays visible when you switch chats or open Settings. Use it to stop sharing, revoke control, return to the viewer, or end a call.
 
-Live sessions use the existing peer connection; no extra port, relay, or account is required. Audio, screen frames, and input are not saved to chat history or the offline outbox. Disconnecting ends the sessions and discards control permission. Chat and file transfers remain available with older clients and on Linux and macOS.
+Live sessions use the existing peer connection; no extra port, relay, or account is required. Audio, screen frames, and input are not saved to chat history or the offline outbox. Disconnecting ends the sessions and discards control permission. Chat and file transfers remain available on Linux and macOS when the peers' app versions match.
 
 **If a call is silent:** Open **Settings** on each PC. Choose the microphone you speak into and the headphones or speakers you listen through. Run the microphone test and speak: the level should move. Then run the speaker test and listen for the tone. These checks are local and do not require a peer.
 
@@ -155,9 +157,9 @@ AGENTS.md                   Implementation guidance for agents/contributors
 
 Messages are length-prefixed JSON frames over TCP (4-byte big-endian length + payload).
 
-1. Outbound peer sends plaintext `AuthHello` (stable peer id, display name, session key).
-2. Inbound peer Accept / Deny (or auto-accept if known).
-3. After accept, further frames are AES-256-CBC encrypted (IV prepended per frame).
+1. The caller sends plaintext `AuthHello` with its app version, stable peer ID, display name, and session key.
+2. The receiver checks the exact `appVersion` before prompting or auto-accepting a known peer. A missing or different version receives an encrypted `AuthDeny` with `versionMismatch` and the receiver's version.
+3. The caller independently checks `appVersion` in the encrypted `AuthAccept` before registering the connection or sending chat traffic. Subsequent frames use AES-256-CBC with an IV per frame.
 
 Two updated peers confirm messages and shared deletions after committing them locally. Duplicate deliveries and deletions are safe to retry. History inventory, message receipts, and delete receipts are negotiated during the handshake. For peers without delete receipts, the app sends the compatible delete command once per connection and retains it until it can be confirmed.
 

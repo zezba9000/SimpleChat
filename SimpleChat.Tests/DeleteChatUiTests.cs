@@ -105,7 +105,10 @@ public class DeleteChatUiTests
                 var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
                 var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
                 await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
-                    { PeerId = chat.PeerId, DisplayName = chat.DisplayName, SupportsDirectFiles = true }, cipher, ct);
+                {
+                    PeerId = chat.PeerId, DisplayName = chat.DisplayName,
+                    AppVersion = AppRelease.Version, SupportsDirectFiles = true
+                }, cipher, ct);
                 await connect;
                 return client;
             }

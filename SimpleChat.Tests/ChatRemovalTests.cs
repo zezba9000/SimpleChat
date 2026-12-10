@@ -77,6 +77,7 @@ public sealed class ChatRemovalTests : IDisposable
         var key = AesCipher.GenerateKey();
         await MessageFramer.WriteFrameAsync(retry.GetStream(), new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = peer, DisplayName = peer, SessionKeyBase64 = Convert.ToBase64String(key),
             ExpectedPeerId = reopened.Identity.PeerId
         }, null, ct);

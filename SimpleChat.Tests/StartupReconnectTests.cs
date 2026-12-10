@@ -20,6 +20,7 @@ public sealed class StartupReconnectTests
     {
         var hello = new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = "id", DisplayName = "name", SessionKeyBase64 = "", ListenPort = 50000, PublicPort = 51000
         };
         Assert.Equal(expected, hello.ReconnectPortFor(IPAddress.Parse(address)));
@@ -139,9 +140,9 @@ public sealed class StartupReconnectTests
             var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(wrong.GetStream(), null, ct.Token));
             Assert.Equal(expected, hello.ExpectedPeerId);
             var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
-            // Legacy responder ignores ExpectedPeerId; caller must check AuthAccept itself.
+            // The responder ignores ExpectedPeerId; the caller must check AuthAccept itself.
             await MessageFramer.WriteFrameAsync(wrong.GetStream(),
-                new AuthAcceptMessage { PeerId = "different", DisplayName = "Other" }, cipher, ct.Token);
+                new AuthAcceptMessage { PeerId = "different", DisplayName = "Other", AppVersion = AppRelease.Version }, cipher, ct.Token);
             Assert.Null(await MessageFramer.ReadFrameAsync(wrong.GetStream(), cipher, ct.Token));
         }
         Assert.Equal(expected, Assert.Single(a.Peers.GetAll()).PeerId);
@@ -167,24 +168,24 @@ public sealed class StartupReconnectTests
     }
 
     [Fact]
-    public async Task LegacyInboundNeverStoresSourcePortOrErasesExistingEndpoint()
+    public async Task InboundWithoutAdvertisedPortsNeverStoresSourcePortOrErasesExistingEndpoint()
     {
         await using var a = new Node();
         await a.Manager.StartAsync();
         using var saved = StartLoopback(0);
         var savedPort = ((IPEndPoint)saved.LocalEndpoint).Port;
         using var ct = new CancellationTokenSource(Timeout);
-        foreach (var id in new[] { "new-legacy", "known-legacy" })
+        foreach (var id in new[] { "new-peer", "known-peer" })
         {
-            if (id == "known-legacy")
+            if (id == "known-peer")
                 a.Remember(id, savedPort);
-            using (var legacy = await SendHelloAsync(a.Manager.LocalPort, id))
+            using (var peer = await SendHelloAsync(a.Manager.LocalPort, id))
             {
-                Assert.IsType<AuthAcceptMessage>(await MessageFramer.ReadFrameAsync(legacy.Client.GetStream(), legacy.Cipher, ct.Token));
+                Assert.IsType<AuthAcceptMessage>(await MessageFramer.ReadFrameAsync(peer.Client.GetStream(), peer.Cipher, ct.Token));
                 await Until(() => a.Manager.GetConnection(id) is not null);
                 var stored = a.Peers.GetById(id)!;
-                Assert.Equal(id == "known-legacy" ? savedPort : (int?)null, stored.LastPort);
-                Assert.Equal(id == "known-legacy" ? "127.0.0.1" : null, stored.LastHost);
+                Assert.Equal(id == "known-peer" ? savedPort : (int?)null, stored.LastPort);
+                Assert.Equal(id == "known-peer" ? "127.0.0.1" : null, stored.LastHost);
             }
             await Until(() => a.Manager.GetConnection(id) is null);
         }
@@ -246,6 +247,7 @@ public sealed class StartupReconnectTests
         var key = AesCipher.GenerateKey();
         await MessageFramer.WriteFrameAsync(client.GetStream(), new AuthHelloMessage
         {
+            AppVersion = AppRelease.Version,
             PeerId = id, DisplayName = id, SessionKeyBase64 = Convert.ToBase64String(key)
         }, null, ct.Token);
         return new TestSocket(client, new AesCipher(key));

@@ -40,6 +40,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _app.PeerConnected += OnPeerConnected;
         _app.PeerDisconnected += OnPeerDisconnected;
         _app.Connections.PortMappingChanged += OnPortMappingChanged;
+        _app.Connections.VersionMismatch += OnVersionMismatch;
 
         if (Peers.Count > 0)
             SelectedPeer = Peers[0];
@@ -102,6 +103,7 @@ public partial class MainWindowViewModel : ViewModelBase
             _app.PeerConnected -= OnPeerConnected;
             _app.PeerDisconnected -= OnPeerDisconnected;
             _app.Connections.PortMappingChanged -= OnPortMappingChanged;
+            _app.Connections.VersionMismatch -= OnVersionMismatch;
             if (CurrentPage is ChatSessionViewModel chat)
                 chat.Detach();
         };
@@ -238,7 +240,7 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 StatusText = $"Waiting for {host}:{port} to accept…";
                 if (!await connection.Authentication)
-                    StatusText = $"Connection to {host}:{port} was declined or closed.";
+                    StatusText = connection.AuthenticationFailure ?? $"Connection to {host}:{port} was declined or closed.";
             }
         }
         catch (Exception ex)
@@ -246,6 +248,11 @@ public partial class MainWindowViewModel : ViewModelBase
             StatusText = $"Connection failed: {ex.Message}";
         }
     }
+
+    private void OnVersionMismatch(object? sender, string reason) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_window is not null) StatusText = reason;
+    });
 
     private void OnIncomingConnection(object? sender, IncomingConnectionRequest request)
     {

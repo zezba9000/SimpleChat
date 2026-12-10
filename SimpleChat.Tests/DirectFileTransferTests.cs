@@ -188,6 +188,7 @@ public sealed class DirectFileTransferTests : IDisposable
             var cipher = new AesCipher(key);
             await MessageFramer.WriteFrameAsync(stream, new AuthHelloMessage
             {
+                AppVersion = AppRelease.Version,
                 PeerId = peer, DisplayName = "Sender", SupportsDirectFiles = true,
                 SessionKeyBase64 = Convert.ToBase64String(key)
             }, null, Ct);
@@ -207,10 +208,10 @@ public sealed class DirectFileTransferTests : IDisposable
     }
 
     [Fact]
-    public async Task OfflineOrLegacyPeerNeverQueuesOrReceivesAnUnrequestedAttachment()
+    public async Task UnavailableDirectFileSendDoesNotQueueOrTransmitAttachment()
     {
         await using var a = Open("a");
-        const string peer = "older-version";
+        const string peer = "no-direct-files";
         var source = PathFor("local.txt");
         await File.WriteAllTextAsync(source, "mine", Ct);
         Assert.False(a.CanSendDirectFile(peer));
@@ -222,7 +223,8 @@ public sealed class DirectFileTransferTests : IDisposable
         var stream = socket.GetStream();
         var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, Ct));
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
-        await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage { PeerId = peer, DisplayName = "Old" }, cipher, Ct);
+        await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
+            { PeerId = peer, DisplayName = peer, AppVersion = AppRelease.Version }, cipher, Ct);
         while (a.Connections.GetConnection(peer) == null) await Task.Delay(10, Ct);
         Assert.False(a.CanSendDirectFile(peer));
         await Assert.ThrowsAsync<InvalidOperationException>(() => a.SendDirectFileAsync(peer, source, Ct));

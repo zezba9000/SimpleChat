@@ -29,8 +29,8 @@ public class DirectFileUiTests
             var attach = Button(window, "Attach file");
             Assert.False(direct.IsEffectivelyEnabled);
             Assert.True(attach.IsEffectivelyEnabled);
-            var legacy = await ConnectAsync(app, chat.PeerId, false, ct);
-            using (legacy.Client)
+            var withoutDirectFiles = await ConnectAsync(app, chat.PeerId, false, ct);
+            using (withoutDirectFiles.Client)
             {
                 await Until(() => chat.IsConnected, ct);
                 Assert.False(direct.IsEffectivelyEnabled);
@@ -288,7 +288,10 @@ public class DirectFileUiTests
         var hello = Assert.IsType<AuthHelloMessage>(await MessageFramer.ReadFrameAsync(stream, null, ct));
         var cipher = new AesCipher(Convert.FromBase64String(hello.SessionKeyBase64));
         await MessageFramer.WriteFrameAsync(stream, new AuthAcceptMessage
-            { PeerId = id, DisplayName = "Morgan", SupportsDirectFiles = capable, SupportsReceipts = receipts }, cipher, ct);
+        {
+            PeerId = id, DisplayName = "Morgan", AppVersion = AppRelease.Version,
+            SupportsDirectFiles = capable, SupportsReceipts = receipts
+        }, cipher, ct);
         await connection;
         return (client, cipher);
     }

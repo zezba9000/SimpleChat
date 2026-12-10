@@ -9,7 +9,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title += $" v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
+        Title += $" v{AppRelease.Version}";
     }
 
     public MainWindow(MainWindowViewModel viewModel) : this()
