@@ -83,7 +83,8 @@ If a LAN chat stays offline, check that the firewall allows SimpleChat's inbound
 | Change your display name | In **Settings → Display name**, enter a name of up to 128 characters and choose **Save name**. Clear the field and save to use your computer’s name again. |
 | Connect to someone | **New Connection** → paste `IP:Port` |
 | Send text | Press **Enter/Return** or click **Send**. Use **Shift+Enter** for a new line. |
-| Copy text | Drag across message text or a file name, then press **Ctrl+C** (**Cmd+C** on macOS). For long messages, choose **Show more** to select text beyond the preview. |
+| Copy a formatted message | Right-click a text bubble and choose **Copy with formatting**. This copies the whole message, even when collapsed. Rich-text editors can paste the formatting; plain-text editors get the original Markdown. |
+| Copy a selection | Drag across message text or a file name, then press **Ctrl+C** (**Cmd+C** on macOS). For long messages, choose **Show more** to select text beyond the preview. |
 | Paste an image | Copy an image, then choose **Paste image** in the composer |
 | Keep a file in chat | **Attach file**, or drag a file onto the conversation. Either person can save it from history later. |
 | Send a file once | Choose **Send File** beside **Attach file**. The online recipient sees the sender, filename, and size, then can deny the offer or accept and choose a save location. Both apps must support this option. |

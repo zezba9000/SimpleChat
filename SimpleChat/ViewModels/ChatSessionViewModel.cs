@@ -294,6 +294,25 @@ public partial class ChatSessionViewModel : ViewModelBase
         }
     }
 
+    internal async Task CopyMessageAsync(ChatMessageViewModel message)
+    {
+        if (!message.IsText || message.Text is not { } markdown || !Messages.Contains(message))
+            return;
+
+        ActionError = null;
+        try
+        {
+            var clipboard = _getWindow()?.Clipboard ?? throw new InvalidOperationException("Clipboard unavailable.");
+            // Render the full source, not the possibly collapsed preview.
+            var data = await Task.Run(() => MessageClipboard.Create(markdown));
+            await clipboard.SetDataAsync(data);
+        }
+        catch (Exception ex)
+        {
+            ActionError = $"Couldn't copy the message: {ex.Message}";
+        }
+    }
+
     [RelayCommand]
     private async Task PasteImageAsync()
     {

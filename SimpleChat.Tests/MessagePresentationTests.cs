@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -68,6 +69,7 @@ public class MessagePresentationTests
                     Assert.Contains(sent.GetVisualDescendants().OfType<TextBlock>(), b => b.IsEffectivelyVisible && b.Text == "You");
                     Assert.Contains(received.GetVisualDescendants().OfType<TextBlock>(), b => b.IsEffectivelyVisible && b.Text == "Morgan");
                     Assert.Equal("File: notes.txt", received.GetVisualDescendants().OfType<SelectableTextBlock>().Single().Text);
+                    Assert.Null(received.ContextMenu);
 
                     // Drag across part of the rendered paragraph, including the bold word.
                     var viewer = sent.GetVisualDescendants().OfType<MarkdownScrollViewer>().Single();
@@ -86,6 +88,56 @@ public class MessagePresentationTests
                     Assert.Contains("Select part of this message", all);
                     Assert.Contains("int n = 1;", all);
                     Assert.EndsWith("Last paragraph", all);
+
+                    // Hit the code block between the paragraphs as well as the styled text.
+                    var codePoint = new Point(start.X + 32, (start.Y + end.Y) / 2);
+                    var sentHtml = await CopyBubbleAsync(sent, dark ? codePoint : partial);
+                    Assert.Contains("Select <strong>part</strong>", sentHtml);
+                    Assert.Contains("<pre><code", sentHtml);
+                    Assert.Contains("int n = 1;", sentHtml);
+
+                    var longMessage = new ChatMessageViewModel(new ChatMessage
+                    {
+                        Id = "long", PeerId = peer.PeerId, Direction = MessageDirection.Inbound,
+                        Body = "Hello 🍒 " + new string('x', 420) + "\n\n*Hidden end*", Type = ChatMessageType.Text
+                    });
+                    chat.Messages.Add(longMessage);
+                    using var updated = window.CaptureRenderedFrame();
+                    var incoming = bubbles.Single(b => b.DataContext == longMessage);
+                    Assert.DoesNotContain("Hidden end", longMessage.PreviewText);
+                    var padding = incoming.TranslatePoint(new Point(6, 20), window)!.Value;
+                    var receivedHtml = await CopyBubbleAsync(incoming, padding);
+                    Assert.Contains("Hello 🍒", receivedHtml);
+                    Assert.Contains("<em>Hidden end</em>", receivedHtml);
+                    Assert.False(longMessage.IsExpanded);
+
+                    async Task<string> CopyBubbleAsync(Border bubble, Point point)
+                    {
+                        await window.Clipboard!.ClearAsync();
+                        window.MouseMove(point);
+                        window.MouseDown(point, MouseButton.Right);
+                        window.MouseUp(point, MouseButton.Right);
+                        Dispatcher.UIThread.RunJobs();
+                        var menu = Assert.IsType<ContextMenu>(bubble.ContextMenu);
+                        Assert.True(menu.IsOpen);
+                        var copy = Assert.IsType<MenuItem>(Assert.Single(menu.Items));
+                        Assert.Equal("Copy with formatting", copy.Header);
+                        Assert.Same(bubble.DataContext, copy.DataContext);
+                        var popup = TopLevel.GetTopLevel(copy)!;
+                        popup.UpdateLayout();
+                        var click = copy.TranslatePoint(new Point(copy.Bounds.Width / 2, copy.Bounds.Height / 2), popup)!.Value;
+                        popup.MouseMove(click);
+                        popup.MouseDown(click, MouseButton.Left);
+                        popup.MouseUp(click, MouseButton.Left);
+                        Assert.False(menu.IsOpen);
+                        while (await window.Clipboard.TryGetTextAsync() is null && !chat.HasActionError)
+                            await Task.Delay(10, timeout.Token);
+                        Assert.Null(chat.ActionError);
+                        var message = Assert.IsType<ChatMessageViewModel>(bubble.DataContext);
+                        Assert.Equal(message.Text, await window.Clipboard.TryGetTextAsync());
+                        var bytes = await window.Clipboard.TryGetValueAsync(MessageClipboard.HtmlFormat);
+                        return Encoding.UTF8.GetString(Assert.IsType<byte[]>(bytes));
+                    }
 
                     async Task<string?> CopyRangeAsync(Point from, Point to)
                     {

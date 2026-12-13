@@ -43,6 +43,13 @@ public partial class ChatView : UserControl
             session.SendTextCommand.Execute(null);
     }
 
+    private async void OnCopyMessage(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: ChatMessageViewModel message }
+            && DataContext is ChatSessionViewModel session)
+            await session.CopyMessageAsync(message);
+    }
+
     private async void OnDeleteMessage(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: ChatMessageViewModel message }

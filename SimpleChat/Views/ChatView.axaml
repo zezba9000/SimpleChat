@@ -18,6 +18,15 @@
     <Style Selector="Border.message.outbound">
       <Setter Property="Background" Value="{DynamicResource SentBubbleBrush}" />
     </Style>
+    <Style Selector="Border.message.textMessage">
+      <Setter Property="ContextMenu">
+        <Template>
+          <ContextMenu>
+            <MenuItem Header="Copy with formatting" Click="OnCopyMessage" />
+          </ContextMenu>
+        </Template>
+      </Setter>
+    </Style>
     <Style Selector="TextBlock.caption">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
@@ -63,7 +72,8 @@
         <ItemsControl x:Name="MessageList" ItemsSource="{Binding Messages}" Margin="20,10">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ChatMessageViewModel">
-              <Border Classes="message" Classes.outbound="{Binding IsOutbound}" Margin="0,4">
+              <Border Classes="message" Classes.outbound="{Binding IsOutbound}"
+                      Classes.textMessage="{Binding IsText}" Margin="0,4">
                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
                   <WrapPanel Margin="0,6,0,2">
                     <TextBlock Classes="caption" Margin="0,0,8,0" FontWeight="SemiBold" Text="{Binding SenderName}"
